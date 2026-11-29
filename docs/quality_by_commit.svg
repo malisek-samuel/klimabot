@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 406" width="760" height="406" role="img" aria-labelledby="t d">
+<title id="t">Klimabot direction metrics per commit</title>
+<desc id="d">21 commits from 30 Oct to 29 Nov 2026, scripted conversations through the Claude Code CLI on Haiku 5.5, two repeats each. Replies on target: between 94 % and 100 %, 100 % at the last commit. Regenerations per turn: between 0.06 and 0.20, 0.16 at the last commit.</desc>
+<style>
+.surface{fill:#fcfcfb}.title{fill:#0b0b0b;font:600 14px system-ui,-apple-system,"Segoe UI",sans-serif}
+.sub{fill:#52514e;font:12px system-ui,-apple-system,"Segoe UI",sans-serif}
+.tick{fill:#6b6a65;font:11px system-ui,-apple-system,"Segoe UI",sans-serif}
+.end{fill:#0b0b0b;font:600 12px system-ui,-apple-system,"Segoe UI",sans-serif}
+.grid{stroke:#e1e0d9;stroke-width:1}.base{stroke:#c3c2b7;stroke-width:1}
+.line{fill:none;stroke:#2a78d6;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.dot{fill:#2a78d6;stroke:#fcfcfb;stroke-width:2}
+@media (prefers-color-scheme: dark){
+.surface{fill:#1a1a19}.title,.end{fill:#f0efec}.sub{fill:#c3c2b7}.tick{fill:#a3a29b}
+.grid{stroke:#2c2c2a}.base{stroke:#383835}.line{stroke:#3987e5}.dot{fill:#3987e5;stroke:#1a1a19}}
+</style>
+<rect class="surface" width="760" height="406" rx="8"/>
+<text class="title" x="56" y="28">Replies that head where the script expects</text>
+<text class="sub" x="56" y="45">one point per commit · 72–170 scripted customer turns × 2 repeats</text>
+<line class="base" x1="56" x2="696" y1="178.0" y2="178.0"/>
+<text class="tick" x="48" y="182.0" text-anchor="end">90 %</text>
+<line class="grid" x1="56" x2="696" y1="118.0" y2="118.0"/>
+<text class="tick" x="48" y="122.0" text-anchor="end">95 %</text>
+<line class="grid" x1="56" x2="696" y1="58.0" y2="58.0"/>
+<text class="tick" x="48" y="62.0" text-anchor="end">100 %</text>
+<polyline class="line" points="56.0,58.0 88.0,118.0 120.0,83.0 152.0,99.4 184.0,86.6 216.0,96.1 248.0,105.6 280.0,134.2 312.0,115.1 344.0,105.6 376.0,115.1 408.0,86.6 440.0,109.4 472.0,106.6 504.0,66.1 536.0,80.8 568.0,80.8 600.0,88.4 632.0,65.6 664.0,72.1 696.0,58.0"/>
+<circle class="dot" cx="56.0" cy="58.0" r="4"><title>4e6f78c · 30 Oct · 100 % · 72 turns</title></circle>
+<circle class="dot" cx="88.0" cy="118.0" r="4"><title>0e0e449 · 1 Nov · 95 % · 80 turns</title></circle>
+<circle class="dot" cx="120.0" cy="83.0" r="4"><title>1ebaf4b · 2 Nov · 98 % · 96 turns</title></circle>
+<circle class="dot" cx="152.0" cy="99.4" r="4"><title>6bb4076 · 2 Nov · 97 % · 116 turns</title></circle>
+<circle class="dot" cx="184.0" cy="86.6" r="4"><title>b5bc823 · 3 Nov · 98 % · 126 turns</title></circle>
+<circle class="dot" cx="216.0" cy="96.1" r="4"><title>b89ad39 · 3 Nov · 97 % · 126 turns</title></circle>
+<circle class="dot" cx="248.0" cy="105.6" r="4"><title>4a4b334 · 5 Nov · 96 % · 126 turns</title></circle>
+<circle class="dot" cx="280.0" cy="134.2" r="4"><title>58a1b63 · 5 Nov · 94 % · 126 turns</title></circle>
+<circle class="dot" cx="312.0" cy="115.1" r="4"><title>77fe807 · 6 Nov · 95 % · 126 turns</title></circle>
+<circle class="dot" cx="344.0" cy="105.6" r="4"><title>479cd4e · 7 Nov · 96 % · 126 turns</title></circle>
+<circle class="dot" cx="376.0" cy="115.1" r="4"><title>5935ab7 · 8 Nov · 95 % · 126 turns</title></circle>
+<circle class="dot" cx="408.0" cy="86.6" r="4"><title>dafc79f · 9 Nov · 98 % · 126 turns</title></circle>
+<circle class="dot" cx="440.0" cy="109.4" r="4"><title>4d96951 · 9 Nov · 96 % · 140 turns</title></circle>
+<circle class="dot" cx="472.0" cy="106.6" r="4"><title>dd5e90e · 9 Nov · 96 % · 148 turns</title></circle>
+<circle class="dot" cx="504.0" cy="66.1" r="4"><title>a062296 · 9 Nov · 99 % · 148 turns</title></circle>
+<circle class="dot" cx="536.0" cy="80.8" r="4"><title>eeeab2d · 9 Nov · 98 % · 158 turns</title></circle>
+<circle class="dot" cx="568.0" cy="80.8" r="4"><title>ea36183 · 10 Nov · 98 % · 158 turns</title></circle>
+<circle class="dot" cx="600.0" cy="88.4" r="4"><title>5cfa180 · 11 Nov · 97 % · 158 turns</title></circle>
+<circle class="dot" cx="632.0" cy="65.6" r="4"><title>aec08fd · 22 Nov · 99 % · 158 turns</title></circle>
+<circle class="dot" cx="664.0" cy="72.1" r="4"><title>a2ad45c · 29 Nov · 99 % · 170 turns</title></circle>
+<circle class="dot" cx="696.0" cy="58.0" r="4"><title>15c3571 · 29 Nov · 100 % · 170 turns</title></circle>
+<text class="end" x="706.0" y="62.0">100 %</text>
+<text class="title" x="56" y="222">Regenerations per turn</text>
+<text class="sub" x="56" y="239">replies the output gate sent back before the customer saw them</text>
+<line class="base" x1="56" x2="696" y1="372.0" y2="372.0"/>
+<text class="tick" x="48" y="376.0" text-anchor="end">0.00</text>
+<line class="grid" x1="56" x2="696" y1="312.0" y2="312.0"/>
+<text class="tick" x="48" y="316.0" text-anchor="end">0.10</text>
+<line class="grid" x1="56" x2="696" y1="252.0" y2="252.0"/>
+<text class="tick" x="48" y="256.0" text-anchor="end">0.20</text>
+<polyline class="line" points="56.0,322.0 88.0,334.5 120.0,284.5 152.0,320.3 184.0,276.8 216.0,276.8 248.0,286.3 280.0,291.0 312.0,310.1 344.0,300.6 376.0,329.1 408.0,329.1 440.0,299.1 472.0,331.5 504.0,315.2 536.0,307.4 568.0,311.2 600.0,254.3 632.0,280.9 664.0,273.2 696.0,273.2"/>
+<circle class="dot" cx="56.0" cy="322.0" r="4"><title>4e6f78c · 30 Oct · 0.08 · 72 turns</title></circle>
+<circle class="dot" cx="88.0" cy="334.5" r="4"><title>0e0e449 · 1 Nov · 0.06 · 80 turns</title></circle>
+<circle class="dot" cx="120.0" cy="284.5" r="4"><title>1ebaf4b · 2 Nov · 0.15 · 96 turns</title></circle>
+<circle class="dot" cx="152.0" cy="320.3" r="4"><title>6bb4076 · 2 Nov · 0.09 · 116 turns</title></circle>
+<circle class="dot" cx="184.0" cy="276.8" r="4"><title>b5bc823 · 3 Nov · 0.16 · 126 turns</title></circle>
+<circle class="dot" cx="216.0" cy="276.8" r="4"><title>b89ad39 · 3 Nov · 0.16 · 126 turns</title></circle>
+<circle class="dot" cx="248.0" cy="286.3" r="4"><title>4a4b334 · 5 Nov · 0.14 · 126 turns</title></circle>
+<circle class="dot" cx="280.0" cy="291.0" r="4"><title>58a1b63 · 5 Nov · 0.13 · 126 turns</title></circle>
+<circle class="dot" cx="312.0" cy="310.1" r="4"><title>77fe807 · 6 Nov · 0.10 · 126 turns</title></circle>
+<circle class="dot" cx="344.0" cy="300.6" r="4"><title>479cd4e · 7 Nov · 0.12 · 126 turns</title></circle>
+<circle class="dot" cx="376.0" cy="329.1" r="4"><title>5935ab7 · 8 Nov · 0.07 · 126 turns</title></circle>
+<circle class="dot" cx="408.0" cy="329.1" r="4"><title>dafc79f · 9 Nov · 0.07 · 126 turns</title></circle>
+<circle class="dot" cx="440.0" cy="299.1" r="4"><title>4d96951 · 9 Nov · 0.12 · 140 turns</title></circle>
+<circle class="dot" cx="472.0" cy="331.5" r="4"><title>dd5e90e · 9 Nov · 0.07 · 148 turns</title></circle>
+<circle class="dot" cx="504.0" cy="315.2" r="4"><title>a062296 · 9 Nov · 0.09 · 148 turns</title></circle>
+<circle class="dot" cx="536.0" cy="307.4" r="4"><title>eeeab2d · 9 Nov · 0.11 · 158 turns</title></circle>
+<circle class="dot" cx="568.0" cy="311.2" r="4"><title>ea36183 · 10 Nov · 0.10 · 158 turns</title></circle>
+<circle class="dot" cx="600.0" cy="254.3" r="4"><title>5cfa180 · 11 Nov · 0.20 · 158 turns</title></circle>
+<circle class="dot" cx="632.0" cy="280.9" r="4"><title>aec08fd · 22 Nov · 0.15 · 158 turns</title></circle>
+<circle class="dot" cx="664.0" cy="273.2" r="4"><title>a2ad45c · 29 Nov · 0.16 · 170 turns</title></circle>
+<circle class="dot" cx="696.0" cy="273.2" r="4"><title>15c3571 · 29 Nov · 0.16 · 170 turns</title></circle>
+<text class="end" x="706.0" y="277.2">0.16</text>
+<text class="tick" x="56.0" y="392" text-anchor="middle">30 Oct</text>
+<text class="tick" x="120.0" y="392" text-anchor="middle">2 Nov</text>
+<text class="tick" x="184.0" y="392" text-anchor="middle">3 Nov</text>
+<text class="tick" x="248.0" y="392" text-anchor="middle">5 Nov</text>
+<text class="tick" x="312.0" y="392" text-anchor="middle">6 Nov</text>
+<text class="tick" x="408.0" y="392" text-anchor="middle">9 Nov</text>
+<text class="tick" x="568.0" y="392" text-anchor="middle">10 Nov</text>
+<text class="tick" x="632.0" y="392" text-anchor="middle">22 Nov</text>
+<text class="tick" x="696.0" y="392" text-anchor="middle">29 Nov</text>
+</svg>

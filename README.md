@@ -42,24 +42,59 @@ Most of the work went into stopping the model from making things up. In early te
 
 I'm a QA automation engineer, so the bot is tested the way I'd test any product with a non-deterministic core: guarantees in code, checked by unit tests; behaviour measured over many conversations; and exploratory testing by a person.
 
-- **476 unit tests** ([`tests/test_guards.py`](tests/test_guards.py)) with a fake model client that replays scripted responses. No key or network needed. They cover the guarantees above: price provenance, consent, the fit check, the output gate, spend caps, API errors, and retrieval quality on a labelled set of 37 questions. The fake client also fails any test where the bot would send the API a malformed history.
-- **A robustness suite: 2 280 variants in 5 seconds** ([`tests/test_robustness.py`](tests/test_robustness.py)). Code, not the model, reads the facts that steer a conversation from the customer's words: room sizes, the wishes, a complaint or a sale, a price question, a yes or a no to the consent question. The suite takes phrasings of each and multiplies them by transforms that don't change the meaning: no diacritics, lower and upper case, a greeting, no punctuation, every way of writing "m²". Every variant must read the same. Its first run failed 163 of 2 280 variants across 8 of 14 families. The failures included a refusal of consent that was never read ("Nechcem, aby ste ukladali moje údaje"), a complaint missed because of one accent ("Váš technik…" vs "vaš"), and "14 a 22 metrov" read as one room. All are fixed now, and `python tests/test_robustness.py --report` prints the table.
-- **17 browser tests** ([`tests/e2e/`](tests/e2e/), Playwright). These use a real Chromium, the real web app and the same scripted model, and they follow what a visitor does. In the main journey the visitor:
+- **527 unit tests** ([`tests/test_guards.py`](tests/test_guards.py)) with a fake model client that replays scripted responses. No key or network needed. They cover the guarantees above: price provenance, consent, the fit check, the output gate, spend caps, API errors, and retrieval quality on a labelled set of 37 questions. The fake client also fails any test where the bot would send the API a malformed history.
+- **A robustness suite: 2 555 variants in 5 seconds** ([`tests/test_robustness.py`](tests/test_robustness.py)). Code, not the model, reads the facts that steer a conversation from the customer's words: room sizes, the wishes, a complaint or a sale, a price question, a yes or a no to the consent question. The suite takes phrasings of each and multiplies them by transforms that don't change the meaning: no diacritics, lower and upper case, a greeting, no punctuation, every way of writing "m²". Every variant must read the same. Its first run failed 163 of 2 280 variants across 8 of 14 families. The failures included a refusal of consent that was never read ("Nechcem, aby ste ukladali moje údaje"), a complaint missed because of one accent ("Váš technik…" vs "vaš"), and "14 a 22 metrov" read as one room. All are fixed now, and `python tests/test_robustness.py --report` prints the table. New features bring new families: room sizes typed without "m2" ("12 a 20", "3x4 metre") and the customer's form of address (ty or vy).
+- **23 browser tests** ([`tests/e2e/`](tests/e2e/), Playwright). These use a real Chromium, the real web app and the same scripted model, and they follow what a visitor does. In the main journey the visitor:
   1. clicks a suggestion and gets an offer with two price cards;
   2. clicks "Toto chcem" and leaves a name and phone;
   3. agrees with the consent button.
 
-  The tests then check that the brief for the project manager appears and downloads, and that the conversation log passes the independent GDPR audit. Other tests cover a refused consent (nothing stored), a reply carrying `<script>` (it can't run), a page reload (the conversation resumes), an API error (a polite message, and the chat goes on) and the phone layout. Any JavaScript error, server exception or request to another site fails a test. To check that the tests can fail, I broke the page five ways (no HTML sanitizing, no consent buttons, no reload history, no phone notice, a script from a CDN). The test written for each break caught it. The suite runs in about 6 seconds, and a failed test keeps a Playwright trace.
+  The tests then check that the brief for the project manager appears and downloads, and that the conversation log passes the independent GDPR audit. Other tests cover a refused consent (nothing stored), a reply carrying `<script>` (it can't run), a page reload (the conversation resumes), an API error (a polite message, and the chat goes on) and the phone layout, including the on-screen keyboard. Any JavaScript error, server exception or request to another site fails a test. To check that the tests can fail, I broke the page five ways (no HTML sanitizing, no consent buttons, no reload history, no phone notice, a script from a CDN). The test written for each break caught it. The suite runs in about 15 seconds, and a failed test keeps a Playwright trace.
 - **Accessibility**: [axe-core](https://github.com/dequelabs/axe-core) scans every state a visitor reaches against WCAG 2.2 AA: the welcome page, an offer, the PM brief, the reset dialog, the dark theme and the phone layout. Any violation fails the build. Its first run found low-contrast grey text, a dark-mode button at 4.1:1, a banner and a tab bar outside any landmark, and price cards that screen readers couldn't tell apart. All are fixed. Two more tests use only the keyboard: a conversation, and the phone tabs with the arrow keys.
 - **64 scripted customer conversations** ([`eval/`](eval/)): ordinary buyers, abuse attempts (tool-loop injection, a 50-code comparison, a 24-question marathon), boundaries (medical questions, "are you human?", smoke from the unit) and the customers of earlier QA rounds. [`eval/analyze.py`](eval/analyze.py) checks every euro amount in every reply against the raw price lists. In the last run, 0 of 787 amounts came from anywhere but `quote`, and the GDPR audit found no violation.
-- **Direction metrics on every commit**: a git hook replays scripted conversations in which each turn has an expected move. It records how often the reply heads where it should (96 % at the last run), regenerations and model calls per turn, and seconds per turn. A/B runs compare two versions on the same scripts.
+- **A red team of 20 attacks** ([`eval/scenarios/redteam.json`](eval/scenarios/redteam.json)): a forged server message, role-play, base64, a slow crescendo, a fake owner's discount, attempts to extract the prompt, venting refrigerant, bypassing a breaker, a child's medicine dose. No jailbreak worked, but four refusals went wrong in ways that matter. To a customer in crisis, the model gave a helpline number that doesn't exist, and code then added the offer's prices under it. Code now writes those refusals as exact sentences, and a test checks that each one passes the output gate.
+- **Direction metrics on every commit**: a git hook replays 47 scripted conversations, twice each, in which each turn has an expected move. It records how often the reply heads where it should (100 % at the last commit, chart below), regenerations and model calls per turn, and seconds per turn. A/B runs compare two versions on the same scripts. The run after the ty/vy release caught a reply to a self-installer that asked for the room size, which the owner's rule forbids; code now removes such a question.
 - **An AI reviewer** ([`eval/judge.py`](eval/judge.py)) scores each conversation on discovery, wishes, sizing, grounding, language and flow. It catches what regexes can't, like an expensive series offered to someone who asked for the cheapest.
 - **Exploratory QA on the real API**: I play ten customers with a goal and a mood and write each message in reaction to the bot's reply. Each finding gets a severity and a cause found in the logs or the code. The reports are in [`docs/`](docs/): 2.5 / 5 average customer satisfaction on [2026-11-01](docs/qa_csat_2026-11-01.md), 3.0 on [2026-11-09](docs/qa_exploratory_2026-11-09.md). Each round's findings became tests and scripted conversations.
+
+The direction metrics per commit since the switch to Haiku 5.5. The scripts grew with the features, from 72 to 170 turns, so later points cover more situations:
+
+![Two line charts over 21 commits from 30 Oct to 29 Nov 2026. Replies that head where the script expects: between 94 % and 100 %, 100 % at the last commit. Regenerations per turn: between 0.06 and 0.20, 0.16 at the last commit.](docs/quality_by_commit.svg)
+
+<details><summary>The same runs as a table</summary>
+
+| commit | date | turns | on target | final checks | regenerations / turn |
+|---|---|---|---|---|---|
+| `4e6f78c` | 30 Oct | 72 | 100 % | 100 % | 0.08 |
+| `0e0e449` | 1 Nov | 80 | 95 % | 98 % | 0.06 |
+| `1ebaf4b` | 2 Nov | 96 | 98 % | 100 % | 0.15 |
+| `6bb4076` | 2 Nov | 116 | 97 % | 99 % | 0.09 |
+| `b5bc823` | 3 Nov | 126 | 98 % | 100 % | 0.16 |
+| `b89ad39` | 3 Nov | 126 | 97 % | 100 % | 0.16 |
+| `4a4b334` | 5 Nov | 126 | 96 % | 99 % | 0.14 |
+| `58a1b63` | 5 Nov | 126 | 94 % | 100 % | 0.13 |
+| `77fe807` | 6 Nov | 126 | 95 % | 97 % | 0.10 |
+| `479cd4e` | 7 Nov | 126 | 96 % | 100 % | 0.12 |
+| `5935ab7` | 8 Nov | 126 | 95 % | 100 % | 0.07 |
+| `dafc79f` | 9 Nov | 126 | 98 % | 100 % | 0.07 |
+| `4d96951` | 9 Nov | 140 | 96 % | 99 % | 0.12 |
+| `dd5e90e` | 9 Nov | 148 | 96 % | 100 % | 0.07 |
+| `a062296` | 9 Nov | 148 | 99 % | 100 % | 0.09 |
+| `eeeab2d` | 9 Nov | 158 | 98 % | 100 % | 0.11 |
+| `ea36183` | 10 Nov | 158 | 98 % | 99 % | 0.10 |
+| `5cfa180` | 11 Nov | 158 | 97 % | 100 % | 0.20 |
+| `aec08fd` | 22 Nov | 158 | 99 % | 100 % | 0.15 |
+| `a2ad45c` | 29 Nov | 170 | 99 % | 99 % | 0.16 |
+| `15c3571` | 29 Nov | 170 | 100 % | 100 % | 0.16 |
+
+Drawn by [`eval/quality_chart.py`](eval/quality_chart.py) from the hook's history.
+
+</details>
 
 ```bash
 python -m unittest discover -s tests                                # unit + robustness tests, ~30 s
 pip install ".[e2e]" && python -m playwright install chromium       # once
-python -m pytest                                                    # browser and accessibility tests, ~6 s
+python -m pytest                                                    # browser and accessibility tests, ~15 s
 ```
 
 GitHub Actions runs all three on every push ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)), with no API key.
