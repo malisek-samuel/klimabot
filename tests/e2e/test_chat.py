@@ -69,6 +69,7 @@ def test_the_customer_view_hides_the_debugging(chat, model):
     notes = chat.page.get_by_role("complementary", name="Poznámky bota o zákazníkovi")
     expect(tool_chips.first).to_be_hidden()  # the demo opens in the customer's view
     expect(notes).to_be_hidden()
+    expect(chat.log.locator("details.explain").first).to_be_hidden()
 
     switch = chat.page.get_by_role("switch", name="Ladenie")
     chat.page.get_by_text("Ladenie", exact=True).click()  # the label, as a person clicks it
@@ -78,6 +79,23 @@ def test_the_customer_view_hides_the_debugging(chat, model):
 
     chat.page.reload()  # the visitor's choice is remembered
     expect(switch).to_be_checked()
+
+
+def test_the_debugging_view_explains_each_reply(chat, model):
+    chat.page.get_by_text("Ladenie", exact=True).click()
+    make_offer(chat, model)
+    why = chat.log.locator("details.explain").last
+    expect(why).to_be_visible()
+    summary = why.locator("> summary")
+    expect(summary).to_contain_text("Prečo táto odpoveď")
+    expect(summary).to_contain_text("krok ponuka")
+    summary.click()
+    expect(why.locator("li.tool").filter(has_text="quote")).to_have_count(2)  # the two sets code priced first
+    why.get_by_text("Čo server poslal modelu").click()
+    expect(why.locator("pre")).to_contain_text("ĎALŠÍ KROK")
+
+    chat.page.reload()  # replayed from the history like the rest of the conversation
+    expect(chat.log.locator("details.explain").last.locator("> summary")).to_contain_text("krok ponuka")
 
 
 def test_choosing_an_offer_and_agreeing_writes_the_pm_record(chat, model, server):

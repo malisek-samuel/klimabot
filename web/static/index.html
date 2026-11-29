@@ -483,6 +483,23 @@
     .tool-chip .name { font-weight: 700; }
     .tool-chip .input { opacity: .85; overflow-wrap: anywhere; }
     .tool-chip.error { background: var(--danger-bg); color: var(--danger-text); border-color: var(--danger-border); }
+    /* Why this reply (debugging only): the move, searches, tools, the gate's rewrites and code's edits of one turn */
+    .explain {
+      align-self: flex-start; width: min(100% - 42px, 640px); margin-left: 42px; border-radius: 12px; font-size: 12.5px;
+      background: var(--debug-bg); color: var(--debug-text); border: 1px solid var(--debug-border);
+      animation: in-left .35s var(--ease) both;
+    }
+    .explain summary { cursor: pointer; padding: 6px 12px; font-weight: 600; }
+    .explain summary .ex-meta { font-weight: 400; }
+    .explain ol { margin: 0; padding: 2px 12px 8px 32px; display: grid; gap: 5px; }
+    .explain li { overflow-wrap: anywhere; padding-left: 6px; border-left: 3px solid var(--debug-border); }
+    .explain li.gate, .explain li.error { border-left-color: var(--danger-border); }
+    .explain li.code { border-left-color: var(--success-border); }
+    .explain .ex-kind { font: 700 11px var(--mono); text-transform: uppercase; letter-spacing: .03em; margin-right: 6px; }
+    .explain .ex-detail { display: block; font: 11.5px/1.45 var(--mono); }
+    .explain details { margin: 0 12px 10px; }
+    .explain details summary { padding: 4px 0; }
+    .explain pre { margin: 4px 0 0; max-height: 320px; overflow: auto; white-space: pre-wrap; font: 11.5px/1.45 var(--mono); }
     .alert {
       align-self: center; display: flex; align-items: flex-start; gap: 10px; max-width: 92%;
       padding: 11px 15px; border-radius: 14px; font-size: 13.5px;
@@ -1188,6 +1205,36 @@ function addDiagramCard(d) {
   row.append(spacer, fig);
   append(row);
 }
+// Why this reply (debugging only): what the turn's log says — the move, searches, tools, the gate, code's edits.
+const EXPLAIN_KINDS = { search: "hľadanie", tool: "nástroj", error: "chyba", gate: "brána", note: "pozn.", code: "kód" };
+function addExplainCard(d) {
+  if (!d || !Array.isArray(d.rows)) return;
+  const box = h("details", "explain debug-only");
+  const summary = h("summary", null, "Prečo táto odpoveď");
+  const meta = [d.move ? `krok ${d.move}` : null,
+                d.calls ? `${d.calls} ${plural(d.calls, "volanie", "volania", "volaní")} modelu` : "odpovedal kód bez modelu",
+                d.regens ? `${d.regens} ${plural(d.regens, "prepis", "prepisy", "prepisov")}` : null,
+                d.seconds != null ? `${String(d.seconds).replace(".", ",")} s` : null].filter(Boolean);
+  summary.append(h("span", "ex-meta", ` · ${meta.join(" · ")}`));
+  box.appendChild(summary);
+  if (d.rows.length) {
+    const list = h("ol");
+    for (const r of d.rows) {
+      const li = h("li", EXPLAIN_KINDS[r.kind] ? r.kind : "note");
+      li.append(h("span", "ex-kind", EXPLAIN_KINDS[r.kind] || "pozn."), String(r.text || ""));
+      const detail = [r.detail, Array.isArray(r.sources) && r.sources.length ? r.sources.join(", ") : ""].filter(Boolean).join(" · ");
+      if (detail) li.appendChild(h("span", "ex-detail", truncate(String(detail), 600)));
+      list.appendChild(li);
+    }
+    box.appendChild(list);
+  }
+  if (d.context) {
+    const ctx = h("details");
+    ctx.append(h("summary", null, "Čo server poslal modelu"), h("pre", null, String(d.context)));
+    box.appendChild(ctx);
+  }
+  append(box);
+}
 function appendBotText(bubble, text) {
   bubble.dataset.raw = (bubble.dataset.raw || "") + text;
   setMarkdown(bubble, bubble.dataset.raw);
@@ -1501,6 +1548,9 @@ function handleEvent(event, data) {
       break;
     case "diagram":
       addDiagramCard(data);
+      break;
+    case "explain":
+      addExplainCard(data);
       break;
     case "quick_replies":
       showQuickReplies(data);

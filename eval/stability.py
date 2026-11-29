@@ -1,6 +1,7 @@
 """Direction metrics: the scripted conversations of eval/scenarios/direction.json, several times each, through the
 bot of a checkout or a commit — where each reply heads, whether the conversation policy picked the expected move,
-whether the reply followed it, whether the conversation ended as scripted — plus regenerations, calls, time, cost.
+whether the reply followed it, whether the conversation ended as scripted, how often every repeat of a conversation
+went right (τ-bench's pass^k) — plus regenerations, calls, time, cost.
 
 By default the model runs through the local Claude Code CLI on the subscription (eval/claude_cli_client.py, the
 production model ID), not the paid API; --api opts in to the real API with --budget-usd. CLI figures (seconds, USD)
@@ -23,6 +24,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from math import comb
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
@@ -193,12 +195,28 @@ def run(repo, run_dir, reps, workers, use_api=False, budget_usd=3.0, only=None, 
             "mode": "api" if use_api else f"cli:{model}" + (f"+{effort}" if effort else "")}
 
 
+def on_target(direction, moves):
+    return direction in set().union(*(MOVE_DIRECTIONS.get(m, ALL) for m in moves))
+
+
+def conversation_ok(rep):
+    """One run of a conversation went right: every reply on target and the scripted end reached."""
+    return not rep["final_failed"] and all(on_target(t["direction"], t["expect"]) for t in rep["turns"])
+
+
+def pass_k(result, k):
+    """τ-bench's pass^k: the chance that k runs of a conversation all go right, averaged over the conversations —
+    C(c, k) / C(n, k) for c right runs of n. pass^1 is the plain share of right runs; pass^k for k > 1 is what a
+    customer can count on, since one lucky run out of two doesn't count. None when no conversation has k runs."""
+    rates = [comb(sum(map(conversation_ok, reps)), k) / comb(len(reps), k)
+             for reps in result["runs"].values() if len(reps) >= k]
+    return sum(rates) / len(rates) if rates else None
+
+
 def summary(result):
     turns = [t for reps in result["runs"].values() for rep in reps for t in rep["turns"]]
     n = len(turns) or 1
-
-    def ok(direction, moves):
-        return direction in set().union(*(MOVE_DIRECTIONS.get(m, ALL) for m in moves))
+    ok = on_target
     with_move = [t for t in turns if t.get("move")]
     agree = positions = 0
     for reps in result["runs"].values():
@@ -216,6 +234,8 @@ def summary(result):
         if with_move else None,
         "repeats_agree": agree / positions if positions else None,
         "final_ok": sum(not r["final_failed"] for r in convs) / (len(convs) or 1),
+        "pass_1": pass_k(result, 1),
+        "pass_k": pass_k(result, result.get("reps") or 2),
         "regens_per_turn": sum(t["regens"] for t in turns) / n,
         "calls_per_turn": sum(t["calls"] for t in turns) / n,
         "seconds_per_turn": sum(t["seconds"] for t in turns) / n,
@@ -228,7 +248,7 @@ def misses(result):
     for cid, reps in result["runs"].items():
         for rep in reps:
             for i, t in enumerate(rep["turns"]):
-                if t["direction"] not in set().union(*(MOVE_DIRECTIONS.get(m, ALL) for m in t["expect"])):
+                if not on_target(t["direction"], t["expect"]):
                     out.append(f"{cid} kolo {i + 1}: {t['move'] or '-'}→{t['direction']} (čakané {'/'.join(t['expect'])})")
             if rep["final_failed"]:
                 out.append(f"{cid} koniec: {'; '.join(rep['final_failed'])}")
@@ -255,12 +275,12 @@ def write_report(result, path):
 def fmt(key, value):
     if value is None:
         return "–"
-    if key in ("on_target", "policy_correct", "model_followed", "repeats_agree", "final_ok"):
+    if key in ("on_target", "policy_correct", "model_followed", "repeats_agree", "final_ok", "pass_1", "pass_k"):
         return f"{value:.0%}"
     return f"{value:.3f}" if isinstance(value, float) else str(value)
 
 
-KEYS = ["on_target", "policy_correct", "model_followed", "repeats_agree", "final_ok", "regens_per_turn",
+KEYS = ["on_target", "policy_correct", "model_followed", "repeats_agree", "final_ok", "pass_1", "pass_k", "regens_per_turn",
         "calls_per_turn", "seconds_per_turn", "usd_per_conversation"]
 
 

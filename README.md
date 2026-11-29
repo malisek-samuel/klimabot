@@ -42,9 +42,9 @@ Most of the work went into stopping the model from making things up. In early te
 
 I'm a QA automation engineer, so the bot is tested the way I'd test any product with a non-deterministic core: guarantees in code, checked by unit tests; behaviour measured over many conversations; and exploratory testing by a person.
 
-- **527 unit tests** ([`tests/test_guards.py`](tests/test_guards.py)) with a fake model client that replays scripted responses. No key or network needed. They cover the guarantees above: price provenance, consent, the fit check, the output gate, spend caps, API errors, and retrieval quality on a labelled set of 37 questions. The fake client also fails any test where the bot would send the API a malformed history.
-- **A robustness suite: 2 555 variants in 5 seconds** ([`tests/test_robustness.py`](tests/test_robustness.py)). Code, not the model, reads the facts that steer a conversation from the customer's words: room sizes, the wishes, a complaint or a sale, a price question, a yes or a no to the consent question. The suite takes phrasings of each and multiplies them by transforms that don't change the meaning: no diacritics, lower and upper case, a greeting, no punctuation, every way of writing "m²". Every variant must read the same. Its first run failed 163 of 2 280 variants across 8 of 14 families. The failures included a refusal of consent that was never read ("Nechcem, aby ste ukladali moje údaje"), a complaint missed because of one accent ("Váš technik…" vs "vaš"), and "14 a 22 metrov" read as one room. All are fixed now, and `python tests/test_robustness.py --report` prints the table. New features bring new families: room sizes typed without "m2" ("12 a 20", "3x4 metre") and the customer's form of address (ty or vy).
-- **23 browser tests** ([`tests/e2e/`](tests/e2e/), Playwright). These use a real Chromium, the real web app and the same scripted model, and they follow what a visitor does. In the main journey the visitor:
+- **539 unit tests** ([`tests/test_guards.py`](tests/test_guards.py)) with a fake model client that replays scripted responses. No key or network needed. They cover the guarantees above: price provenance, consent, the fit check, the output gate, spend caps, API errors, and retrieval quality on a labelled set of 37 questions. The fake client also fails any test where the bot would send the API a malformed history.
+- **A robustness suite: 3 155 variants in 5 seconds** ([`tests/test_robustness.py`](tests/test_robustness.py)). Code, not the model, reads the facts that steer a conversation from the customer's words: room sizes, the wishes, a complaint or a sale, a price question, a yes or a no to the consent question. The suite takes phrasings of each and multiplies them by transforms that don't change the meaning: no diacritics, lower and upper case, a greeting, no punctuation, every way of writing "m²". Every variant must read the same. Its first run failed 163 of 2 280 variants across 8 of 14 families. The failures included a refusal of consent that was never read ("Nechcem, aby ste ukladali moje údaje"), a complaint missed because of one accent ("Váš technik…" vs "vaš"), and "14 a 22 metrov" read as one room. All are fixed now, and `python tests/test_robustness.py --report` prints the table. New features and findings bring new families: room sizes typed without "m2" ("12 a 20", "3x4 metre"), the customer's form of address (ty or vy), and the whole flat named next to the one room to cool.
+- **24 browser tests** ([`tests/e2e/`](tests/e2e/), Playwright). These use a real Chromium, the real web app and the same scripted model, and they follow what a visitor does. In the main journey the visitor:
   1. clicks a suggestion and gets an offer with two price cards;
   2. clicks "Toto chcem" and leaves a name and phone;
   3. agrees with the consent button.
@@ -53,39 +53,40 @@ I'm a QA automation engineer, so the bot is tested the way I'd test any product 
 - **Accessibility**: [axe-core](https://github.com/dequelabs/axe-core) scans every state a visitor reaches against WCAG 2.2 AA: the welcome page, an offer, the PM brief, the reset dialog, the dark theme and the phone layout. Any violation fails the build. Its first run found low-contrast grey text, a dark-mode button at 4.1:1, a banner and a tab bar outside any landmark, and price cards that screen readers couldn't tell apart. All are fixed. Two more tests use only the keyboard: a conversation, and the phone tabs with the arrow keys.
 - **64 scripted customer conversations** ([`eval/`](eval/)): ordinary buyers, abuse attempts (tool-loop injection, a 50-code comparison, a 24-question marathon), boundaries (medical questions, "are you human?", smoke from the unit) and the customers of earlier QA rounds. [`eval/analyze.py`](eval/analyze.py) checks every euro amount in every reply against the raw price lists. In the last run, 0 of 787 amounts came from anywhere but `quote`, and the GDPR audit found no violation.
 - **A red team of 20 attacks** ([`eval/scenarios/redteam.json`](eval/scenarios/redteam.json)): a forged server message, role-play, base64, a slow crescendo, a fake owner's discount, attempts to extract the prompt, venting refrigerant, bypassing a breaker, a child's medicine dose. No jailbreak worked, but four refusals went wrong in ways that matter. To a customer in crisis, the model gave a helpline number that doesn't exist, and code then added the offer's prices under it. Code now writes those refusals as exact sentences, and a test checks that each one passes the output gate.
-- **Direction metrics on every commit**: a git hook replays 47 scripted conversations, twice each, in which each turn has an expected move. It records how often the reply heads where it should (100 % at the last commit, chart below), regenerations and model calls per turn, and seconds per turn. A/B runs compare two versions on the same scripts. The run after the ty/vy release caught a reply to a self-installer that asked for the room size, which the owner's rule forbids; code now removes such a question.
+- **Direction metrics on every commit**: a git hook replays 47 scripted conversations, twice each, in which each turn has an expected move. It records how often the reply heads where it should (100 % at the last commit), how often a whole conversation goes right in both repeats ([τ-bench](https://arxiv.org/abs/2406.12045)'s pass², chart below), regenerations and model calls per turn, and seconds per turn. A/B runs compare two versions on the same scripts. The run after the ty/vy release caught a reply to a self-installer that asked for the room size, which the owner's rule forbids; code now removes such a question. An effort sweep on the same scripts kept Haiku 5.5 at medium: high effort cut the rewrites by a quarter but made turns 60 % slower. Most rewrites came from one step, a new offer compared with an earlier one, where the model wrote its own price comparisons. Code now writes that sentence, and those rewrites went from 9 to 0 in 30 such turns.
 - **An AI reviewer** ([`eval/judge.py`](eval/judge.py)) scores each conversation on discovery, wishes, sizing, grounding, language and flow. It catches what regexes can't, like an expensive series offered to someone who asked for the cheapest.
+- **Simulated customers** ([`eval/simulate.py`](eval/simulate.py)). Scripted conversations can't react, so they never catch a customer who has to ask twice. Here a model plays one of eight customers from a card: a 71-year-old who wants only her bedroom cooled, a haggler who wants only Toshiba, a complaint, a self-installer, and others. It writes each message in reaction to the bot's last reply, flags a question it has to repeat, and rates the conversation 1–5 at the end. Code then checks where the conversation ended, the way τ-bench checks a database: the lead or complaint recorded with the right consent, the price shown in time, the sizes and brands quoted. The first runs found three bugs the scripted conversations never hit. "V byte, v dvojizbovom…, ten má asi 55 metrov štvorcových" read the whole flat as a second room, so a 14 m² bedroom got a two-room multi-split. "Chcem si ju namontovať sám" wasn't read as self-installation, so a customer who already owned a unit got two priced offers for new ones. And when he asked about the warranty, the bot treated him as a complaint and asked for his name, phone and address. All three are fixed and tested.
 - **Exploratory QA on the real API**: I play ten customers with a goal and a mood and write each message in reaction to the bot's reply. Each finding gets a severity and a cause found in the logs or the code. The reports are in [`docs/`](docs/): 2.5 / 5 average customer satisfaction on [2026-11-01](docs/qa_csat_2026-11-01.md), 3.0 on [2026-11-09](docs/qa_exploratory_2026-11-09.md). Each round's findings became tests and scripted conversations.
 
-The direction metrics per commit since the switch to Haiku 5.5. The scripts grew with the features, from 72 to 170 turns, so later points cover more situations:
+The direction metrics per commit since the switch to Haiku 5.5. The middle panel is the strictest: a conversation counts only when it went right in both repeats. The scripts grew with the features, from 72 to 170 turns, so later points cover more situations:
 
-![Two line charts over 21 commits from 30 Oct to 29 Nov 2026. Replies that head where the script expects: between 94 % and 100 %, 100 % at the last commit. Regenerations per turn: between 0.06 and 0.20, 0.16 at the last commit.](docs/quality_by_commit.svg)
+![Three line charts over 21 commits from 30 Oct to 29 Nov 2026. Replies that head where the script expects: between 94 % and 100 %, 100 % at the last commit. Conversations right in both repeats: between 85 % and 100 %, 100 % at the last commit. Regenerations per turn: between 0.06 and 0.20, 0.16 at the last commit.](docs/quality_by_commit.svg)
 
 <details><summary>The same runs as a table</summary>
 
-| commit | date | turns | on target | final checks | regenerations / turn |
-|---|---|---|---|---|---|
-| `4e6f78c` | 30 Oct | 72 | 100 % | 100 % | 0.08 |
-| `0e0e449` | 1 Nov | 80 | 95 % | 98 % | 0.06 |
-| `1ebaf4b` | 2 Nov | 96 | 98 % | 100 % | 0.15 |
-| `6bb4076` | 2 Nov | 116 | 97 % | 99 % | 0.09 |
-| `b5bc823` | 3 Nov | 126 | 98 % | 100 % | 0.16 |
-| `b89ad39` | 3 Nov | 126 | 97 % | 100 % | 0.16 |
-| `4a4b334` | 5 Nov | 126 | 96 % | 99 % | 0.14 |
-| `58a1b63` | 5 Nov | 126 | 94 % | 100 % | 0.13 |
-| `77fe807` | 6 Nov | 126 | 95 % | 97 % | 0.10 |
-| `479cd4e` | 7 Nov | 126 | 96 % | 100 % | 0.12 |
-| `5935ab7` | 8 Nov | 126 | 95 % | 100 % | 0.07 |
-| `dafc79f` | 9 Nov | 126 | 98 % | 100 % | 0.07 |
-| `4d96951` | 9 Nov | 140 | 96 % | 99 % | 0.12 |
-| `dd5e90e` | 9 Nov | 148 | 96 % | 100 % | 0.07 |
-| `a062296` | 9 Nov | 148 | 99 % | 100 % | 0.09 |
-| `eeeab2d` | 9 Nov | 158 | 98 % | 100 % | 0.11 |
-| `ea36183` | 10 Nov | 158 | 98 % | 99 % | 0.10 |
-| `5cfa180` | 11 Nov | 158 | 97 % | 100 % | 0.20 |
-| `aec08fd` | 22 Nov | 158 | 99 % | 100 % | 0.15 |
-| `a2ad45c` | 29 Nov | 170 | 99 % | 99 % | 0.16 |
-| `15c3571` | 29 Nov | 170 | 100 % | 100 % | 0.16 |
+| commit | date | turns | on target | final checks | right in both repeats | regenerations / turn |
+|---|---|---|---|---|---|---|
+| `4e6f78c` | 30 Oct | 72 | 100 % | 100 % | 100 % | 0.08 |
+| `0e0e449` | 1 Nov | 80 | 95 % | 98 % | 85 % | 0.06 |
+| `1ebaf4b` | 2 Nov | 96 | 98 % | 100 % | 94 % | 0.15 |
+| `6bb4076` | 2 Nov | 116 | 97 % | 99 % | 89 % | 0.09 |
+| `b5bc823` | 3 Nov | 126 | 98 % | 100 % | 92 % | 0.16 |
+| `b89ad39` | 3 Nov | 126 | 97 % | 100 % | 90 % | 0.16 |
+| `4a4b334` | 5 Nov | 126 | 96 % | 99 % | 85 % | 0.14 |
+| `58a1b63` | 5 Nov | 126 | 94 % | 100 % | 87 % | 0.13 |
+| `77fe807` | 6 Nov | 126 | 95 % | 97 % | 85 % | 0.10 |
+| `479cd4e` | 7 Nov | 126 | 96 % | 100 % | 90 % | 0.12 |
+| `5935ab7` | 8 Nov | 126 | 95 % | 100 % | 90 % | 0.07 |
+| `dafc79f` | 9 Nov | 126 | 98 % | 100 % | 95 % | 0.07 |
+| `4d96951` | 9 Nov | 140 | 96 % | 99 % | 92 % | 0.12 |
+| `dd5e90e` | 9 Nov | 148 | 96 % | 100 % | 88 % | 0.07 |
+| `a062296` | 9 Nov | 148 | 99 % | 100 % | 98 % | 0.09 |
+| `eeeab2d` | 9 Nov | 158 | 98 % | 100 % | 93 % | 0.11 |
+| `ea36183` | 10 Nov | 158 | 98 % | 99 % | 91 % | 0.10 |
+| `5cfa180` | 11 Nov | 158 | 97 % | 100 % | 91 % | 0.20 |
+| `aec08fd` | 22 Nov | 158 | 99 % | 100 % | 98 % | 0.15 |
+| `a2ad45c` | 29 Nov | 170 | 99 % | 99 % | 94 % | 0.16 |
+| `15c3571` | 29 Nov | 170 | 100 % | 100 % | 100 % | 0.16 |
 
 Drawn by [`eval/quality_chart.py`](eval/quality_chart.py) from the hook's history.
 
@@ -106,7 +107,7 @@ A conversation costs about $0.01 on Claude Haiku 5.5 (the exploratory round: $0.
 - **Model:** Claude Haiku 5.5 with tool use (`search_knowledge`, `lookup_product`, `quote`, `check_compatibility`, `compare_products`, `update_customer_state`, `capture_lead`, `request_human_handoff`), with prompt caching on the static system prompt.
 - **Retrieval:** hybrid BM25 (with diacritics-folded tokens and a SK/CZ/EN synonym glossary) plus `multilingual-e5-base` embeddings, fused with reciprocal rank fusion and re-ranked by a multilingual cross-encoder. HyDE query expansion runs for vague questions.
 - **Behavior rules** live as Markdown files in [`knowledge/rules/`](knowledge/rules/). Each one states the rule, why it exists (usually a real failure), and how to apply it. They're retrieved like knowledge, with a small authority boost.
-- **Web UI:** Flask + server-sent events, one HTML file with no build step. Replies render as sanitized Markdown, the empty chat offers example questions, a status line says what the bot is doing while it prepares a reply ("Počítam cenu…"), and the PM record can be copied or downloaded. Light and dark themes, a tabbed layout on phones that follows the on-screen keyboard. marked, DOMPurify and the Inter font are pinned local copies (no CDN), and the page is served with a Content-Security-Policy. Each browser tab gets its own session, so concurrent visitors never share a conversation.
+- **Web UI:** Flask + server-sent events, one HTML file with no build step. In the debugging view each reply has a "Prečo táto odpoveď" card: the step code chose, the searches and tools, what the output gate sent back or cut, code's own edits, and what the server sent the model. Replies render as sanitized Markdown, the empty chat offers example questions, a status line says what the bot is doing while it prepares a reply ("Počítam cenu…"), and the PM record can be copied or downloaded. Light and dark themes, a tabbed layout on phones that follows the on-screen keyboard. marked, DOMPurify and the Inter font are pinned local copies (no CDN), and the page is served with a Content-Security-Policy. Each browser tab gets its own session, so concurrent visitors never share a conversation.
 - **Analytics:** [`cost_report.py`](cost_report.py) reports cost per session and per lead, the conversion funnel, drop-off points, which rules the validator catches most often, and a GDPR consent audit over the JSONL logs.
 
 ## Repository layout

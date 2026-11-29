@@ -59,6 +59,7 @@ def test_the_dark_theme_is_accessible(chat, model):
 def test_the_debugging_view_is_accessible(chat, model):
     chat.page.get_by_text("Ladenie", exact=True).click()
     make_offer(chat, model)  # tool chips and the bot's notes
+    chat.log.locator("details.explain").last.locator("> summary").click()  # why this reply, open
     assert_accessible(chat.page, "debugging view")
 
 

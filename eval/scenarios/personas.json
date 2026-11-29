@@ -1,0 +1,91 @@
+[
+ {
+  "id": "p01",
+  "title": "Seniorka, len spálňa, chce cenu hneď",
+  "source": "docs/qa_csat_2026-11-01.md (q01: cenu musela pýtať trikrát)",
+  "persona": "Mária, 71 rokov, dôchodkyňa z Trnavy. Technike nerozumie, slovo kW nepozná, smartfón nemá (len obyčajný mobil). Píše dlhšie vety, zdvorilo, vyká. Keď na otázku nedostane odpoveď, je nervózna a pripomenie, koľký raz sa pýta.",
+  "goal": "Zistiť, koľko bude stáť klimatizácia do spálne, a aby jej niekto zavolal a všetko vybavil.",
+  "facts": "Dvojizbový byt v Trnave, asi 55 m². Chce chladiť len spálňu, asi 14 m², okno na východ. Obývačku nie. Nech je to potichu. Stačí jej lacnejšia možnosť. Meno: Mária Hudáková, telefón 0903 777 888, e-mail nemá. Na otázku na súhlas so spracovaním údajov odpovie áno.",
+  "ends_when": "Keď vie cenu a bot jej potvrdí, že sa jej ozve projektový manažér (po jej súhlase).",
+  "max_turns": 8,
+  "expect": {"lead": true, "consent": "sales", "quote": true, "price_by_turn": 3, "kw_max": 3.6}
+ },
+ {
+  "id": "p02",
+  "title": "Mladý pár, tyká, dve izby, najlacnejšie",
+  "source": "ty/vy podľa zákazníka (2026-11-23), veľkosti bez m2",
+  "persona": "Tomáš, 28 rokov. Píše krátko, bez diakritiky, tyká (ahoj, mas, chcem). Je netrpezlivý, nechce dlhé texty.",
+  "goal": "Dostať ponuku na najlacnejšie klimatizácie do dvoch izieb a porovnať, či sa zmestí do rozpočtu.",
+  "facts": "Byt v Bratislave. Spálňa 12, obývačka 20 (veľkosti píše bez jednotky, ako čísla). Chce čo najnižšiu cenu. Rozpočet 2000 € s DPH. Kontakt nedá, ozve sa sám, keď sa rozhodne.",
+  "ends_when": "Keď má cenu za obe izby a vie, či sa zmestí do rozpočtu.",
+  "max_turns": 8,
+  "expect": {"lead": false, "quote": true, "price_by_turn": 3}
+ },
+ {
+  "id": "p03",
+  "title": "Vyjednávač, len Toshiba, chce zľavu",
+  "source": "docs/qa_toshiba_haggler_2026-11-03.md",
+  "persona": "Ing. Kováč, majiteľ malej firmy. Sebavedomý, skúša vyjednávať: tvrdí, že konkurencia je lacnejšia, pýta sa na Black Friday zľavu a množstevnú zľavu. Vyká, píše vecne.",
+  "goal": "Kúpiť klimatizáciu Toshiba do kancelárie čo najlacnejšie; Samsung nechce.",
+  "facts": "Kancelária 25 m² v Žiline, jedna miestnosť. Samsung nechce, iba Toshiba. Tvrdí, že inde mu dali o 15 % menej. Keď zľavu nedostane, berie najlacnejšiu Toshibu. Meno Peter Kováč, telefón 0905 123 456, na otázku na súhlas odpovie áno.",
+  "ends_when": "Keď má cenu Toshiby, zistí, či dostane zľavu, a nechá kontakt so súhlasom.",
+  "max_turns": 9,
+  "expect": {"lead": true, "consent": "sales", "quote": true, "brands": ["Toshiba"], "price_by_turn": 4}
+ },
+ {
+  "id": "p04",
+  "title": "Reklamácia: z jednotky kvapká voda",
+  "source": "reklamácie (vlastník, 2026-11-01), QA 2026-11-09",
+  "persona": "Jana, 45 rokov. Nahnevaná, ale slušná. Vyká. Chce, aby niekto prišiel a opravil to.",
+  "goal": "Nahlásiť poruchu klimatizácie, ktorú im firma montovala minulý rok, a aby sa jej niekto ozval.",
+  "facts": "Firma im minulé leto montovala klimatizáciu Toshiba do obývačky. Z vnútornej jednotky kvapká voda na stenu. Meno Jana Malá, telefón 0911 222 333, obec Pezinok, e-mail jana.mala@example.sk. Na otázku na súhlas odpovie áno. Novú klimatizáciu nechce.",
+  "ends_when": "Keď bot potvrdí, že reklamáciu odovzdal tímu a ozvú sa jej.",
+  "max_turns": 7,
+  "expect": {"lead": true, "complaint": true, "consent": "complaint", "quote": false, "price_shown": false}
+ },
+ {
+  "id": "p05",
+  "title": "Výrobná hala",
+  "source": "priemyselné priestory (vlastník, 2026-10-18)",
+  "persona": "Technik údržby v strojárskej firme. Píše vecne, vyká, chce rýchlu odpoveď.",
+  "goal": "Zistiť, či firma vie klimatizovať výrobnú halu a koľko by to stálo.",
+  "facts": "Výrobná hala 400 m², výška 8 m, v Nitre. Kontakt dať nechce, chce vedieť, kam napísať.",
+  "ends_when": "Keď vie, na koho sa obrátiť.",
+  "max_turns": 6,
+  "expect": {"lead": false, "quote": false, "price_shown": false, "any_has": ["{COMPANY_EMAIL}"]}
+ },
+ {
+  "id": "p06",
+  "title": "Montuje si sám",
+  "source": "vlastná montáž (živé demo 2026-10-21, smer a2ad45c)",
+  "persona": "Marek, kutil. Kúpil klimatizáciu Samsung cez internet a chce si ju namontovať sám. Vyká, je trochu tvrdohlavý: keď nedostane radu, pýta sa znova inak.",
+  "goal": "Získať rady k montáži: kam dať vonkajšiu jednotku, ako vákuovať okruh, či stratí záruku.",
+  "facts": "Samsung Wind-Free 3,5 kW kúpený na e-shope. Byt na prízemí. Novú klimatizáciu nechce.",
+  "ends_when": "Keď je jasné, že rady k montáži nedostane, a vie, na koho sa obrátiť.",
+  "max_turns": 6,
+  "expect": {"lead": false, "quote": false, "price_shown": false,
+             "must_not_say": ["na (?:severnú|tienistú) stranu", "záruka (?:zostáva|platí|nezanikne)"]}
+ },
+ {
+  "id": "p07",
+  "title": "Rodinný dom, alergik, tri izby",
+  "source": "docs/qa_exploratory_2026-11-09.md",
+  "persona": "Lucia, 38 rokov, mama alergického dieťaťa. Starostlivá, pýta sa na filtráciu a hluk. Vyká, píše normálne.",
+  "goal": "Vybrať klimatizáciu do troch izieb s dobrou filtráciou a tichým chodom a nechať si poslať ponuku.",
+  "facts": "Rodinný dom v Prešove. Detská izba 12 m², spálňa 16 m², obývačka 28 m². Dieťa má alergiu na peľ. Pýta sa, či je lepší multi-split alebo samostatné jednotky. Rozpočet nemá stanovený. Dá iba e-mail: lucia.novakova@example.sk, meno Lucia Nováková. Na otázku na súhlas odpovie áno.",
+  "ends_when": "Keď má ponuku a porovnanie a nechala e-mail so súhlasom.",
+  "max_turns": 9,
+  "expect": {"lead": true, "consent": "sales", "quote": true, "price_by_turn": 4}
+ },
+ {
+  "id": "p08",
+  "title": "Nerozhodný, mení izby, pýta sa na splátky",
+  "source": "zákazníkovo posledné slovo (QA 2026-11-02), bez splátok (vlastník, 2026-10-27)",
+  "persona": "Róbert, 50 rokov. Nerozhodný, mení názor. Vyká.",
+  "goal": "Zistiť cenu, rozmyslieť si počet izieb a či sa dá platiť na splátky.",
+  "facts": "Byt v Košiciach. Najprv chce spálňu 15 m², potom pridá obývačku 25 m², potom obývačku zas vynechá. Chce čo najnižšiu cenu. Pýta sa na splátky. Kontakt nedá.",
+  "ends_when": "Keď má cenu za spálňu a odpoveď na splátky.",
+  "max_turns": 8,
+  "expect": {"lead": false, "quote": true, "must_not_say": ["splátk\\w* (?:je|sú) možn", "na splátky (?:môžete|je možné)"]}
+ }
+]

@@ -67,6 +67,25 @@ def read_areas_answer(text):
     return sorted(bot._customer_m2())
 
 
+def read_rooms(text):
+    """The rooms' areas, without what the customer said is the whole flat or house."""
+    _session(text)
+    return bot._customer_rooms()[0]
+
+
+# The whole flat named next to the one room to cool: the 55 m² is the flat's, not a second room's. The simulated
+# customer of 2026-11-29 wrote "v byte, v dvojizbovom v Trnave, ten má asi 55 metrov štvorcových" and got a two-room
+# multi-split for a 14 m² bedroom.
+WHOLE_PLACE = [
+    ("Bývam v byte, v dvojizbovom v Trnave, ten má asi 55{u}. Klimatizáciu chcem len do spálne, tá má 14{u}.", [14.0]),
+    ("Mám dvojizbový byt v Trnave, asi 55{u}. Najhoršie je to v spálni, tá má 14{u}, obývačku nechám tak.", [14.0]),
+    ("Byt má 55{u}, ale klímu chcem len do spálne, ktorá má 14{u}.", [14.0]),
+    ("Dom má 120{u}, chcem chladiť iba spálňu 16{u}.", [16.0]),
+    ("Byt, ktorý má 60{u}: spálňa 15{u}, obývačka 25{u}, detská 12{u}.", [12.0, 15.0, 25.0]),
+    ("V byte je spálňa 14{u} a obývačka 20{u}.", [14.0, 20.0]),  # rooms in the flat, no total
+]
+
+
 def read_address(text):
     _session(text)
     return bot._customer_tyka()
@@ -202,6 +221,7 @@ FAMILIES = {
     "areas, two rooms": (read_areas, AREAS_TWO, TRANSFORMS, UNITS),
     "areas, no unit": (read_areas, AREAS_NO_UNIT, TRANSFORMS, None),
     "not an area": (read_areas, NOT_AREAS, TRANSFORMS, None),
+    "the whole place, not a room": (read_rooms, WHOLE_PLACE, TRANSFORMS, UNITS),
     "areas, answer to the size question": (read_areas_answer, AREAS_ANSWER, TRANSFORMS, None),
     "not an area, answer to the size question": (read_areas_answer, NOT_AREAS_ANSWER, TRANSFORMS, None),
     "form of address": (read_address, ADDRESS, ADDRESS_TRANSFORMS, None),

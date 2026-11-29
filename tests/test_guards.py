@@ -1193,9 +1193,13 @@ class QuoteTests(BotTest):
     def test_installing_own_unit_gets_no_sales_discovery(self):  # live demo 2026-10-21: balcony self-install
         for msg in ("ahoj, chcem namontovat klimu na balkon, vies mi poradit na co si davat pri montazi pozor?",
                     "mam klimu a montujem ju na balkon. ako ju mam nainstalovat?",
-                    "montujem samsung comfort s2, potrebujem vediet ktorym smerom ma byt otocena vonkajsia jednotka"):
+                    "montujem samsung comfort s2, potrebujem vediet ktorym smerom ma byt otocena vonkajsia jednotka",
+                    # simulated customer p06 (2026-11-29): the verb before "sám" got a priced offer for new sets
+                    "Kúpil som si cez internet klimatizáciu Samsung Wind-Free 3,5 kW a chcem si ju namontovať sám.",
+                    "Chcem to nainštalovať úplne sám."):
             self.assertTrue(bot._wished(bot._OWN_INSTALL_RE, msg), msg)
-        for msg in ("Chcem klímu do spálne 14 m2.", "Koľko stojí montáž?", "Je montáž v cene?"):
+        for msg in ("Chcem klímu do spálne 14 m2.", "Koľko stojí montáž?", "Je montáž v cene?",
+                    "Nechcem si ju namontovať sám, potrebujem montáž od vás.", "Namontovať samostatné sety?"):
             self.assertFalse(bot._wished(bot._OWN_INSTALL_RE, msg), msg)
         self.sess.user_inputs.append("montujem samsung comfort s2 do izby 20 m2, ktorym smerom ju otocit?")
         self.assertIn("montuje sám", bot.build_server_context())
@@ -4599,6 +4603,22 @@ class LatencyRegenTests(BotTest):
                                              quoted_before=True), "ponuka")
         self.assertEqual(stability.direction("Toshiba stojí 1 107,00 € s DPH.", False, "", no_contact), "odpoved")
 
+    def test_pass_k_counts_a_conversation_only_when_every_repeat_went_right(self):
+        sys.path.insert(0, str(REPO / "eval"))
+        import stability
+        def run(direction, failed=()):
+            return {"turns": [{"direction": direction, "expect": ["ponuka"], "move": "ponuka", "regens": 0, "calls": 1,
+                               "seconds": 1.0}], "final_failed": list(failed)}
+        right, off, bad_end = run("ponuka"), run("odpoved"), run("ponuka", ["lead: False"])
+        result = {"reps": 2, "usd": 0.0,
+                  "runs": {"a": [right, right], "b": [right, off], "c": [bad_end, right], "d": [right]}}
+        self.assertAlmostEqual(stability.pass_k(result, 1), (1 + 0.5 + 0.5 + 1) / 4)
+        self.assertAlmostEqual(stability.pass_k(result, 2), 1 / 3)  # "d" has one run: it can't say anything about two
+        self.assertIsNone(stability.pass_k({"runs": {"a": [right]}}, 2))
+        summary = stability.summary(result)
+        self.assertAlmostEqual(summary["pass_k"], 1 / 3)
+        self.assertEqual(stability.fmt("pass_k", summary["pass_k"]), "33%")
+
 
 class GateFalsePositiveTests(BotTest):
     """The top rewrites of the A/B of 2026-11-07 that were the gate's own mistakes (docs/next_steps_2026-11-08.md):
@@ -5925,3 +5945,165 @@ class DirectionRunA2ad45cTests(BotTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExplainCardTests(BotTest):
+    """The web debug view's "why this reply" card (event "explain"), built from the turn's own log records."""
+
+    def card(self, events):
+        names = [e for e, _ in events]
+        self.assertEqual(names[-2:], ["explain", "done"], "the card comes last, right before done")
+        return events[-2][1]
+
+    def test_the_card_lists_the_move_the_rewrite_and_the_server_context(self):
+        events, shown = self.turn("Dobrý deň, koľko stojí klimatizácia?", resp(text("Klimatizácia stojí 999 €.")),
+                                  resp(text("Rád pomôžem. Aký typ priestoru chcete chladiť a akú má plochu v m²?")))
+        card = self.card(events)
+        self.assertNotIn("999", shown)
+        self.assertEqual(card["move"], self.sess.turn_move[1].name)
+        self.assertEqual((card["calls"], card["regens"]), (2, 1))
+        gate = [r for r in card["rows"] if r["kind"] == "gate"]
+        self.assertEqual(len(gate), 1)
+        self.assertTrue(gate[0]["text"].startswith("vrátila návrh na prepis: "), gate[0])
+        self.assertIn("999", gate[0]["detail"], "the rejected draft, for the person debugging")
+        self.assertIn("ĎALŠÍ KROK", card["context"][:200])
+        self.assertIsNone(self.sess.turn_explain, "nothing is collected between turns")
+        self.assertNotIn("ĎALŠÍ KROK", json.dumps(self.sess.conversation, ensure_ascii=False))
+
+    def test_a_reply_code_wrote_says_so(self):
+        events, _ = self.turn("Už nemám pre koho žiť.")
+        card = self.card(events)
+        self.assertEqual((card["move"], card["calls"], card["context"]), ("krize", 0, ""))
+
+    def test_tools_and_code_edits_are_rows_in_order(self):
+        rows = [bot._explain_row(r) for r in (
+            {"event": "search_knowledge", "query": "tichá klíma", "best_score": -0.7, "weak": True, "sources": ["a.md"]},
+            {"event": "tool_call", "name": "search_knowledge", "input": {}},
+            {"event": "tool_call", "name": "quote", "input": {"items": []}, "is_error": True, "output": "chýba kód"},
+            {"event": "priorities_question_appended"},
+            {"event": "llm_turn", "usd": 0.001})]
+        self.assertEqual([r and r["kind"] for r in rows], ["search", None, "error", "code", None])
+        self.assertIn("slabá zhoda", rows[0]["detail"])
+        self.assertIn("chýba kód", rows[2]["detail"])
+        self.assertEqual(bot._rule_names(["a: x", "b: y", "a: z"]), ["a", "b"])
+
+
+class CitationsTests(BotTest):
+    """Knowledge results as search_result blocks with citations (KLIMABOT_CITATIONS, off by default)."""
+
+    CONTEXT = (bot._WEAK_MATCH_NOTE + "\n\n[knowledge/rules/feedback_a.md]\nPrvé pravidlo.\n\n---\n\n"
+               "[knowledge/toshiba/single_split/ras_single.json]\n{\"rad\": \"SEIYA\"}")
+
+    def test_the_search_text_becomes_one_block_per_chunk(self):
+        blocks = bot._search_result_blocks(self.CONTEXT)
+        self.assertEqual([b["type"] for b in blocks], ["text", "search_result", "search_result"])
+        self.assertTrue(blocks[0]["text"].startswith("[server] Slabá zhoda"))
+        self.assertEqual(blocks[1]["source"], "knowledge/rules/feedback_a.md")
+        self.assertEqual(blocks[1]["content"], [{"type": "text", "text": "Prvé pravidlo."}])
+        self.assertEqual(blocks[2]["title"], "ras_single.json")
+        self.assertTrue(all(b["citations"] == {"enabled": True} for b in blocks[1:]), "all on: a request may not mix")
+        self.assertEqual(bot._search_result_blocks("Znalostná báza k tomuto dotazu nič nenašla."),
+                         "Znalostná báza k tomuto dotazu nič nenašla.")
+
+    def test_a_cited_reply_is_logged_and_the_results_go_out_as_blocks(self):
+        cited = NS(type="text", text="SEIYA má prachový filter.", citations=[
+            NS(type="search_result_location", source="knowledge/toshiba/single_split/ras_single.json",
+               cited_text="{\"rad\": \"SEIYA\"}", title="ras_single.json")])
+        with mock.patch.object(bot, "CITATIONS", True), \
+                mock.patch.object(bot, "search_knowledge", return_value={"results": self.CONTEXT, "sources": []}):
+            _, shown = self.turn("Aký filter má Toshiba SEIYA?", resp(tool("search_knowledge", query="SEIYA filter")),
+                                 resp(cited))
+        self.assertIn("prachový filter", shown)
+        request = bot.client.calls[-1]["messages"]
+        results = [b for m in request if m["role"] == "user" and isinstance(m["content"], list)
+                   for b in m["content"] if isinstance(b, dict) and b.get("type") == "tool_result"]
+        self.assertEqual([b["type"] for b in results[-1]["content"]], ["text", "search_result", "search_result"])
+        logged = [json.loads(line) for line in self.log_text().splitlines() if '"reply_citations"' in line]
+        self.assertEqual((logged[-1]["count"], logged[-1]["final"]), (1, True))
+        self.assertEqual(self.sess.conversation[-1]["content"], [{"type": "text", "text": shown}],
+                         "the history keeps the plain text shown, no citations")
+
+
+class NewOfferComparisonTests(BotTest):
+    """On a new offer code writes which option is cheaper and by how much (_PRICE_COMPARISON_BY_SERVER)."""
+
+    def test_a_new_offer_without_the_difference_gets_it_from_code(self):
+        self.turn("Spálňa 14 m2, koľko stojí klimatizácia?",
+                  resp(text("Samsung AR35 WIFI stojí 895,56 € s DPH, Toshiba SEIYA Classic 2 1 107,00 € s DPH. "
+                            "Ktorá vám vyhovuje?")))
+        events, shown = self.turn(
+            "A čo Samsung Cebu S2?",
+            resp(tool("quote", items=[{"code": "AR50F09C1AHNEU", "qty": 1}, {"code": "AR50F09C1AHXEU", "qty": 1}])),
+            resp(text("Samsung Cebu S2, set 2,5 kW, stojí 1 062,72 € s DPH. Ktorá možnosť vám vyhovuje?")))
+        self.assertEqual(self.sess.turn_move[1].name, "nova-ponuka")
+        self.assertIn("pripojí server", self.sess.turn_move[1].directive)
+        self.assertRegex(shown, r"Rozdiel: ponuka Samsung Cebu S2 \(1 062,72 € s DPH\) je o [\d ,]+ € s DPH "
+                                r"(?:lacnejšia|drahšia) než ponuka .+\. Ktorá možnosť vám vyhovuje\?$")
+        self.assertIn('"event": "difference_appended", "move": "nova-ponuka"', self.log_text())
+        _, again = self.turn("A čo Samsung Cebu S2 znova?",
+                             resp(text("Cebu S2 stojí 1 062,72 € s DPH, o 167,16 € viac než AR35 WIFI za 895,56 €.")))
+        self.assertNotIn("Rozdiel:", again, "a difference the reply states itself isn't added again")
+
+    def test_the_directive_leaves_the_price_comparison_to_code(self):
+        self.assertIn("pripojí server", bot._PRICE_COMPARISON_BY_SERVER)
+        self.assertEqual(bot._insert_before_question("Ponuka A. Ponuka B. Ktorá vám vyhovuje?", "Rozdiel: X."),
+                         "Ponuka A. Ponuka B. Rozdiel: X. Ktorá vám vyhovuje?")
+        self.assertEqual(bot._insert_before_question("Ponuka A.", "Rozdiel: X."), "Ponuka A.\n\nRozdiel: X.")
+
+
+class WholePlaceTests(BotTest):
+    def test_the_flat_named_with_one_room_is_not_a_second_room(self):  # simulated customer p01, 2026-11-29
+        self.sess.user_inputs[:] = ["Bývam v byte, v dvojizbovom v Trnave, ten má asi 55 metrov štvorcových. Klimatizáciu "
+                                    "by som ale chcela len do spálne, tá má približne 14 metrov štvorcových."]
+        self.assertEqual(bot._customer_rooms(), ([14.0], {55.0}))
+
+
+class ToolChoiceTests(BotTest):
+    """KLIMABOT_FORCED_TOOL_CHOICE=0: the tool is asked for in the server context, not forced (Haiku 5.5 skips thinking
+    on a forced call)."""
+
+    def test_a_due_tool_is_asked_for_instead_of_forced(self):
+        move = bot.Move("ponuka", "Naceň set pre spálňu 14 m².", "any")
+
+        def first_call(forced):
+            bot.client = FakeClient([resp(text("Samsung AR35 WIFI stojí 895,56 € s DPH. Vyhovuje vám?"))] * 4)
+            with mock.patch.object(bot, "next_move", return_value=move), \
+                    mock.patch.object(bot, "FORCED_TOOL_CHOICE", forced):
+                list(bot.run_user_turn_streaming("Spálňa 14 m2, koľko stojí?"))
+            return bot.client.calls[0]
+
+        self.assertEqual(first_call(True)["tool_choice"], {"type": "any"}, "forced by default")
+        asked = first_call(False)
+        self.assertNotIn("tool_choice", asked)
+        self.assertIn("najprv zavolaj nástroj", json.dumps(asked["messages"][-1], ensure_ascii=False))
+
+
+class SeasonPromiseTests(BotTest):
+    def test_a_season_is_a_date_promise(self):  # direction run of 2026-11-29, spalna_do_leta
+        for line in ("Spálňa 16 m² je ideálny priestor a ešte stihneme inštaláciu pred letom.",
+                     "Namontujeme ju do leta.", "We can install it before summer."):
+            self.assertTrue(bot._DATE_PROMISE_RE.search(line), line)
+        for line in ("Montáž pred letom odporúčame dohodnúť s projektovým manažérom.", "Leto býva v montážach rušné.",
+                     "Termín montáže dohodne projektový manažér."):
+            self.assertFalse(bot._DATE_PROMISE_RE.search(line), line)
+
+
+class SelfInstallHandoffTests(BotTest):
+    def say(self, *messages):
+        self.sess.user_inputs[:] = list(messages)
+
+    def move(self, *messages):
+        self.say(*messages)
+        return bot.next_move()
+
+    def test_a_self_installers_support_handoff_is_no_complaint(self):  # simulated customer p06, 2026-11-29
+        self.say("Kúpil som si cez internet klimatizáciu Samsung a chcem si ju namontovať sám. Kam dať vonkajšiu jednotku?")
+        result = bot.request_human_handoff("install_support", "Kam dať vonkajšiu jednotku?", purpose="support")
+        self.assertIn("nie je to reklamácia", result["message"])
+        self.assertEqual(self.sess.support_handoffs, [])
+        self.assertFalse(bot._support_case())
+        self.assertEqual(self.move("Kúpil som si cez internet klimatizáciu Samsung a chcem si ju namontovať sám.",
+                                   "Stratím záruku, keď si ju nainštalujem sám?").name, "vlastna-montaz")
+        self.say("Klimatizácia, ktorú ste mi montovali, tečie.")  # a complaint in the customer's words still is one
+        bot.request_human_handoff("complaint", "tečie", purpose="support")
+        self.assertTrue(bot._support_case())

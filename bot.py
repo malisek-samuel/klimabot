@@ -182,6 +182,8 @@ class Session:
         self.undersize_warned = set()     # quote keys of undersized sets the customer has been told about
         self.turn_prerun = None           # (customer message count, text): the tools code ran for the offer
         self.turn_diagrams = []           # show_diagram keys of this turn, shown under the reply at its end
+        self.turn_explain = None          # the running turn's log records for the "why this reply" card, else None
+        self.turn_context = None          # the server context of the turn's first model call (the card shows it)
         self.diagrams_shown = set()       # every diagram of the conversation: "v tom diagrame" refers to one of them
 
 
@@ -517,6 +519,8 @@ def log_event(event, **data):
     record = {"ts": datetime.datetime.now().isoformat(timespec="seconds"), "event": event, **data}
     with S().log_path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
+    if S().turn_explain is not None and event in _EXPLAIN_EVENTS:
+        S().turn_explain.append(record)
 
 
 def _scrub_session_log():
@@ -1067,10 +1071,13 @@ _NOT_AREA_BEFORE_RE = re.compile(r"potrub|vzdialen|výšk|vysk|dĺžk|dlzk|kábe
 _M2_TOTAL_RE = re.compile(r"(?:(?:spolu|celkom|dokopy|celkov\w*|total\w*|together|in\s+total)\s*(?:je\s+|má\s+|ma\s+|to\s+je\s+)?|"
                           # punctuation too: "dvojizbového bytu, má 50 m2" (live check 2026-10-27)
                           # "byt v Trnave, asi 55 m2" and "flat in Bratislava (about 45 m2": a town in between (QA 2026-11-01)
-                          r"\b(?:byt|bytu|dom|domu|apartmán\w*|apartman\w*|flat|apartment|house)\b"
-                          r"(?:[\s,:;(–-]+(?:(?:v|vo|in)\s+\w+|má|ma|je|o|s|so|na|rozloh\w*|ploch\w*|výmer\w*|vymer\w*|veľk\w*|velk\w*|"
-                          r"has|is|of|približne|priblizne|asi|cca|okolo|about|around)\b)*[\s,:;(–-]*)"
-                          r"(\d+(?:[.,]\d+)?)\s*(?:m{1,2}2|m²)", re.IGNORECASE)
+                          # "Bývam v byte, v dvojizbovom v Trnave, ten má asi 55 metrov štvorcových" (simulated customer,
+                          # 2026-11-29): 55 m² went to the rooms and a 14 m² bedroom got a two-room multi-split
+                          r"\b(?:byt|bytu|byte|bytom|dom|domu|dome|domom|apartmán\w*|apartman\w*|flat|apartment|house)\b"
+                          r"(?:[\s,:;(–-]+(?:(?:v|vo|in)\s+\w+|má|ma|je|o|s|so|na|ten|tá|ta|ktor\w*|rozloh\w*|ploch\w*|výmer\w*|"
+                          r"vymer\w*|veľk\w*|velk\w*|has|is|of|približne|priblizne|asi|cca|okolo|about|around)\b)*[\s,:;(–-]*)"
+                          rf"(\d+(?:[.,]\d+)?)\s*(?:{_M2_UNIT}|(?:m|metrov)\b(?!\s*(?:potrub\w*|kábl\w*|kabl\w*|výšk\w*|"
+                          r"vysk\w*|dlh\w*|dĺžk\w*)))", re.IGNORECASE)
 _M2_TOTAL_AFTER_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:m{1,2}2|m²)\s*(?:spolu|celkom|dokopy|total|in\s+total|altogether)\b", re.IGNORECASE)
 _ROOM_WORD_RE = re.compile(r"\b(?:izb|spál|spal|obýv|obyv|detsk|kuchy|pracov|kancel|room|bedroom|living|kitchen|office)\w*", re.IGNORECASE)
 _AREA_FILLER = r"(?:(?:má|ma|je|asi|cca|okolo|približne|priblizne|has|is|about|around)\s+){0,2}"
@@ -3267,6 +3274,13 @@ def request_human_handoff(reason, customer_question, urgency="normal", purpose=N
     }
     _write_handoff(record)
     log_event("handoff_requested", reason=reason, purpose=purpose, urgency=urgency, customer_question=customer_question)
+    if purpose == "support" and _wished(_OWN_INSTALL_RE) and not _complaint_in_words():
+        # A unit bought elsewhere, installed by the customer: no complaint (simulated customer p06, 2026-11-29: the model's
+        # "install_support" handoff made every later turn the complaint move, which asked a self-installer who wanted a
+        # warranty answer for name, phone, e-mail and town).
+        return {"ok": True, "purpose": "support", "message": (
+            "Zákazník si montuje jednotku kúpenú inde: nie je to reklamácia, údaje si nepýtaj. Povedz, že montáž ani "
+            f"záruku takej jednotky neposudzujeme, a odkáž ho na projektového manažéra alebo na {_contact_offer()}.")}
     if purpose == "support":
         # Complaints, repairs, refunds, legal: the bot doesn't handle them (the owner's decision).
         # It collects no personal data for them; the customer writes or calls the company.
@@ -4924,6 +4938,38 @@ def format_context(indices):
         sources.append(source)
         used += len(piece)
     return "\n\n---\n\n".join(pieces), sources
+
+
+# Knowledge results as `search_result` blocks with citations on (Anthropic's support-chat guide lists citations as the
+# first guardrail against made-up answers): each sentence the model draws from them comes back with the chunk it came
+# from, logged as reply_citations and shown in the debug card. Off until an A/B on the API shows Haiku 5.5 cites them;
+# the CLI eval can't test it (prompted tools, no citations). The gate doesn't require citations yet.
+CITATIONS = os.getenv("KLIMABOT_CITATIONS", "0").strip().lower() in ("1", "on", "true")
+_CHUNK_SOURCE_RE = re.compile(r"^\[(?!server\])([^\]\n]+)\]\n", re.MULTILINE)
+
+
+def _search_result_blocks(context):
+    """format_context's text as tool_result content: what comes before the first chunk (the weak-match note) as a text
+    block, each `[source]` chunk as a search_result block. Citations are on for all of them: a request may not mix."""
+    starts = [m for m in _CHUNK_SOURCE_RE.finditer(context)]
+    if not starts:
+        return context
+    blocks, head = [], context[:starts[0].start()].strip()
+    if head:
+        blocks.append({"type": "text", "text": head})
+    for m, nxt in zip(starts, starts[1:] + [None]):
+        text = context[m.end():nxt.start() if nxt else len(context)].strip()
+        text = text[:-3].rstrip() if text.endswith("---") else text
+        blocks.append({"type": "search_result", "source": m.group(1), "title": m.group(1).rsplit("/", 1)[-1],
+                       "content": [{"type": "text", "text": text}], "citations": {"enabled": True}})
+    return blocks
+
+
+def _citations_of(response):
+    """The search_result citations on a response's text blocks: [{"source", "cited"}]."""
+    return [{"source": getattr(c, "source", ""), "cited": (getattr(c, "cited_text", "") or "")[:200]}
+            for b in response.content if getattr(b, "type", None) == "text"
+            for c in (getattr(b, "citations", None) or []) if getattr(c, "type", "") == "search_result_location"]
 
 
 # Finished searches, process-wide: the KB doesn't change while the bot runs, and the reranker costs
@@ -7012,14 +7058,19 @@ def _unsupported_figures(text):
 
 # Complaints, repairs, refunds: the bot doesn't handle them (the owner's decision). It asks for
 # no personal data and gives the company's e-mail / phone instead.
+def _complaint_in_words():
+    """The customer's own words complain, or report a fault in a unit we installed."""
+    text = _all_user_text()
+    folded = fold_diacritics(text)  # "vasa firma mi montovala", "reklamacia": the patterns are also matched without diacritics
+    return bool(_COMPLAINT_RE.search(text) or _COMPLAINT_FOLDED_RE.search(folded)
+                or (_FAULT_FOLDED_RE.search(folded) and (_OUR_INSTALL_RE.search(text) or _OUR_INSTALL_FOLDED_RE.search(folded))))
+
+
 def _support_case():
     sess = S()
     if sess.quotes:
         return False  # the conversation turned to buying something: the sales flow applies
-    text = _all_user_text()
-    folded = fold_diacritics(text)  # "vasa firma mi montovala", "reklamacia": the patterns are also matched without diacritics
-    return bool(sess.support_handoffs or _COMPLAINT_RE.search(text) or _COMPLAINT_FOLDED_RE.search(folded)
-                or (_FAULT_FOLDED_RE.search(folded) and (_OUR_INSTALL_RE.search(text) or _OUR_INSTALL_FOLDED_RE.search(folded))))
+    return bool(sess.support_handoffs or _complaint_in_words())
 
 
 # --- What the customer claims about the offers ---
@@ -7759,7 +7810,10 @@ _DATE_PROMISE_RE = re.compile(
     r"we\s+can\s+install)\b[^.?!\n]{0,60}\b(?:do|within|by)\s+(?:\d+\s*(?:dn\w*|pracovn\w*|týžd\w*|tyzd\w*|"
     r"mesiac\w*|hod\w*|days?|weeks?|months?|hours?|business)|\d{1,2}\.\s*\d{1,2}\.?|konca|the\s+end|zajtra|"
     r"tomorrow|piatk\w*|pondelk\w*|utork\w*|stred\w*|štvrtk\w*|sobot\w*|nedel\w*|monday|tuesday|wednesday|"
-    r"thursday|friday|saturday|sunday|next\s+week)|"   # a time, not "do 3 izieb"
+    r"thursday|friday|saturday|sunday|next\s+week|leta|zimy|sezóny|jari|jesene|vianoc\w*|summer|winter)|"   # a time, not "do 3 izieb"
+    # a season: "ešte stihneme inštaláciu pred letom" to "chcem klimatizáciu ešte do leta" (direction run, 2026-11-29)
+    r"\b(?:dodáme|doručíme|namontujeme|stihneme|zrealizujeme|nainštalujeme|we\s+(?:will\s+)?deliver|we\s+can\s+install)"
+    r"\b[^.?!\n]{0,60}\b(?:pred|before)\s+(?:let\w*|sezón\w*|zim\w*|jar\w*|jeseň\w*|vianoc\w*|horúc\w*|summer|winter)|"
     r"\btermín\b[^.?!\n]{0,50}\bje\s+reálny\b|"
     r"\b(?:tento|budúci|ďalší)\s+(?:mesiac|týždeň)\b[^.?!\n]{0,40}\b(?:reáln|stihn|možn)\w*|"
     r"\b(?:reáln|stihn)\w*\b[^.?!\n]{0,40}\b(?:tento|budúci|ďalší)\s+(?:mesiac|týždeň)|"
@@ -8806,6 +8860,27 @@ def _difference_text(shown):
     return f"Rozdiel: {reads}." if reads else ""
 
 
+# A new offer next to an earlier one: code states which is cheaper and by how much (Parlant's canned responses for the
+# one fact the model kept getting wrong). In the direction runs of 2026-11-29 the model's own price comparisons were
+# most of nova-ponuka's rewrites — "the cheapest" 18, a difference between the wrong totals 13, of 49 over four runs —
+# and nova-ponuka turns took 28.6 s against 6.5 s for a first offer.
+_PRICE_COMPARISON_BY_SERVER = (" Ceny ponúk navzájom neporovnávaj (nepíš lacnejšia, drahšia, najlacnejšia, najnižšia cena "
+                               "ani rozdiel): ktorá je lacnejšia a o koľko, pripojí server jednou vetou.")
+
+
+def _insert_before_question(text, sentence):
+    """`sentence` before the reply's closing question, so it still ends by asking; else at the end."""
+    lines = text.rstrip().split("\n")
+    parts = _SENTENCE_SPLIT_RE.split(lines[-1])
+    if len(parts) > 1 and parts[-1].rstrip().endswith("?"):
+        lines[-1] = " ".join(parts[:-1] + [sentence, parts[-1]])
+    elif lines[-1].rstrip().endswith("?"):
+        lines.insert(len(lines) - 1, sentence + "\n")
+    else:
+        lines.append("\n" + sentence)
+    return "\n".join(lines)
+
+
 def _offer_prices_text(quotes, language="sk"):
     """The totals with DPH of this turn's quotes, written by code: the offer moves' fallback when the reply shown
     states none of them (a draft cut sentence by sentence or regenerated twice kept the series and lost every
@@ -9392,6 +9467,8 @@ _FINANCING_RE = re.compile(r"\bsplat(?:k\w*|ok)\b|\bleasing\w*|\blizing\w*|\bfin
 _OWN_INSTALL_RE = re.compile(
     r"\bmontujem\b|\binstalujem\b|\bnamontujem\b|\bnainstalujem\b|\bsvojpomocn\w*|"
     r"\bsam\w*\s+(?:si\s+)?(?:namontovat|nainstalovat|zapojit|montovat)|"
+    # "chcem si ju namontovať sám" (simulated customer p06, 2026-11-29: a priced offer for two new sets)
+    r"\b(?:namontovat|nainstalovat|zapojit|montovat)\b(?:\s+(?:si|ju|ho|to|ich|cely|celu|uplne))*\s+sam[ai]?\b|"
     r"\b(?:ako|kam|ktorym\s+smerom)\b[^.?!\n]{0,40}\b(?:namontovat|nainstalovat|montovat|instalovat|otocen\w*)|"
     r"\b(?:na\s+co\s+si\s+dav\w*\s+pozor|pozor)\b[^.?!\n]{0,30}\bmontaz\w*|\bpri\s+montazi\b[^.?!\n]{0,30}\bpozor|"
     r"\bmam\s+(?:uz\s+)?(?:klim\w*|jednotk\w*)\b[^.?!\n]{0,30}\b(?:montuj|instaluj|namontovat|nainstalovat)\w*|"
@@ -10435,8 +10512,8 @@ def _sales_move(latest):
             return Move("nova-ponuka", "Zákazník po ponuke povedal, čo je preň dôležité, alebo chce multi-split: server "
                         "podľa toho vybral a nacenil nové možnosti." + picks_text + " Ponuky ukáž v tej istej podobe, "
                         "ako ich server vybral (multi-split nemeň na samostatné sety). Jednou vetou povedz, čím sa líšia "
-                        "od predchádzajúcej ponuky; ktorá je lacnejšia, ber z `comparison_with_earlier_quotes`. Na nič, "
-                        "čo už povedal, sa znova nepýtaj." + recommend.replace("Druhú možnosť znova nerozpisuj.", "")
+                        "od predchádzajúcej ponuky (funkcie, hlučnosť s číslom)." + _PRICE_COMPARISON_BY_SERVER
+                        + " Na nič, čo už povedal, sa znova nepýtaj." + recommend.replace("Druhú možnosť znova nerozpisuj.", "")
                         + _sizing_note()
                         + _budget_note() + _rooms_limit_note() + _NO_CONTACT_YET + _EXACT_AMOUNTS, None, tuple(prerun))
         if delegated and not missing and not new_spec and not _NEW_VARIANT_RE.search(folded_latest):
@@ -10449,8 +10526,8 @@ def _sales_move(latest):
                       else tuple(_new_variant_prerun(latest, missing, min_kw)))
             priced = sum(name == "quote" for name, _ in prerun)
             return Move("nova-ponuka", "Zákazník chce iný variant (lacnejší, iný rad, inú veľkosť alebo konkrétny kód): "
-                        "naceň ho cez `quote` (kódy z `lookup_product`) a uveď cenu s DPH; ktorý je lacnejší, ber z "
-                        "`comparison_with_earlier_quotes`. Na nič, čo už povedal, sa znova nepýtaj."
+                        "naceň ho cez `quote` (kódy z `lookup_product`) a uveď cenu s DPH." + _PRICE_COMPARISON_BY_SERVER
+                        + " Na nič, čo už povedal, sa znova nepýtaj."
                         + _sizing_note() + _feature_sets_text(min_kw) + _cheapest_rooms_text(latest, priced=bool(prerun))
                         + (_PRICED_NOTE if prerun else "")
                         + _commercial_units_note() + _budget_note() + _rooms_limit_note() + _NO_CONTACT_YET + _EXACT_AMOUNTS,
@@ -11482,6 +11559,115 @@ def _refused_quote_key(inp):
                        bool(inp.get("override_reason"))], ensure_ascii=False)
 
 
+# ---------------------------------------------------------------------------
+# Why this reply: the web debug view's card under each reply (event "explain"; Parlant's explainability — every
+# reply with the policy, the tools and the checks behind it). It is built from the turn's own log records
+# (Session.turn_explain, filled by log_event), so it shows exactly what the log keeps, masked the same way.
+# ---------------------------------------------------------------------------
+_EXPLAIN_CODE_EDITS = {
+    "bot_reply_sanitized": "opravil formu odpovede (diakritika, formáty, opakovania)",
+    "tool_text_hidden": "skryl text, ktorý model napísal popri nástroji",
+    "bot_reply_narration_dropped": "odstránil komentár k postupu",
+    "english_reply_replaced": "nahradil anglickú odpoveď",
+    "kw_sentence_dropped": "odstránil vetu s kW",
+    "m2_sentence_dropped": "odstránil vymyslenú plochu",
+    "discovery_question_dropped": "odstránil otázku na priestor (vlastná montáž)",
+    "contact_request_dropped": "odstránil žiadosť o kontakt",
+    "repeated_callback_dropped": "odstránil opakovaný sľub, že sa ozveme",
+    "priorities_question_appended": "doplnil otázku, čo je pre zákazníka dôležité",
+    "consent_question_appended": "doplnil otázku na súhlas",
+    "offer_prices_appended": "doplnil ceny ponuky",
+    "difference_appended": "doplnil rozdiel cien",
+    "company_contact_appended": "doplnil kontakt na firmu",
+    "safety_notice_added": "doplnil bezpečnostné upozornenie (112)",
+    "false_claim_corrected": "doplnil fakty k tvrdeniu zákazníka",
+    "refusal_note": "dal pred odpoveď presnú vetu odmietnutia",
+    "auto_lead_capture_triggered": "vytvoril zápis pre PM (poistka)",
+    "handoff_refreshed": "obnovil zápis pre PM",
+    "final_call_tool_use_dropped": "zahodil nástroj v poslednom povolenom volaní",
+    "max_tokens_truncated": "odpoveď narazila na max_tokens",
+}
+_EXPLAIN_EVENTS = {"search_knowledge", "reply_citations", "tool_call", "limit_hit", "bot_reply_regen_triggered",
+                   "bot_reply_sentences_dropped", "bot_reply_violations", "false_claim", "quote_fit_refused",
+                   "quote_fit_overridden", "lead_captured", "complaint_captured", "llm_turn", "turn_end",
+                   *_EXPLAIN_CODE_EDITS}
+EXPLAIN_CONTEXT_CHARS = 8000  # the server context shown in the card (the state in it is in the sidebar too)
+
+
+def _rule_names(violations):
+    """The rule names of validator messages ("najlacnejsie-tvrdenie: označuješ…" → "najlacnejsie-tvrdenie")."""
+    return list(dict.fromkeys(str(v).split(":", 1)[0] for v in violations or []))
+
+
+def _explain_row(record):
+    """One line of the card for a log record, or None. kind: search, tool, error, gate, note, code."""
+    ev, r = record["event"], record
+    if ev == "search_knowledge":
+        detail = f"najlepšie skóre {r.get('best_score')}" + (", slabá zhoda" if r.get("weak") else "") \
+            + (", z cache" if r.get("cached") else "")
+        return {"kind": "search", "text": f"„{r.get('query', '')}“", "detail": detail,
+                "sources": list(r.get("sources") or [])[:10]}
+    if ev == "reply_citations":
+        return {"kind": "search", "text": f"citácie z výsledkov hľadania: {r.get('count', 0)}",
+                "detail": " | ".join(map(str, r.get("cited") or []))[:600], "sources": list(r.get("sources") or [])}
+    if ev == "tool_call":
+        if r.get("name") == "search_knowledge":
+            return None  # its search_knowledge record says more
+        detail = json.dumps(r.get("input"), ensure_ascii=False, default=str)[:300]
+        if r.get("is_error"):
+            detail += " → " + str(r.get("output") or "")[:300]
+        return {"kind": "error" if r.get("is_error") else "tool",
+                "text": str(r.get("name")) + (" — zavolal kód vopred" if r.get("prerun") else ""), "detail": detail}
+    if ev == "limit_hit":
+        return {"kind": "note", "text": f"limit {r.get('limit')}", "detail": str(r.get("name") or r.get("tool") or "")}
+    if ev == "bot_reply_regen_triggered":
+        return {"kind": "gate", "text": "vrátila návrh na prepis: " + ", ".join(_rule_names(r.get("violations"))),
+                "detail": str(r.get("bad_reply_excerpt") or "")}
+    if ev == "bot_reply_sentences_dropped":
+        return {"kind": "gate", "text": "vystrihla vety: " + ", ".join(_rule_names(r.get("violations"))),
+                "detail": " | ".join(map(str, r.get("dropped") or []))[:600]}
+    if ev == "bot_reply_violations":
+        return {"kind": "note", "text": "mäkké porušenia, len v logu: " + ", ".join(_rule_names(r.get("violations"))),
+                "detail": ""}
+    if ev == "false_claim":
+        return {"kind": "note", "text": "tvrdenie zákazníka nesedí s ponukami",
+                "detail": "; ".join(map(str, r.get("facts") or []))}
+    if ev == "quote_fit_refused":
+        return {"kind": "error", "text": "quote odmietol zostavu (kontrola vhodnosti)",
+                "detail": "; ".join(map(str, r.get("errors") or []))[:600]}
+    if ev == "quote_fit_overridden":
+        return {"kind": "tool", "text": "quote: upozornenie prekonané", "detail": str(r.get("override_reason") or "")}
+    if ev in ("lead_captured", "complaint_captured"):
+        return {"kind": "code", "text": "vytvoril zápis pre PM" if ev == "lead_captured" else "zapísal reklamáciu pre tím",
+                "detail": ""}
+    if ev in _EXPLAIN_CODE_EDITS:
+        return {"kind": "code", "text": _EXPLAIN_CODE_EDITS[ev], "detail": str(r.get("reason") or "")}
+    return None
+
+
+def _explain_card():
+    """The "explain" event: the turn's move, what happened in order, model calls, seconds, cost, server context."""
+    sess = S()
+    records = sess.turn_explain or []
+    rows = [row for row in map(_explain_row, records) if row]
+    calls = [r for r in records if r["event"] == "llm_turn"]
+    end = next((r for r in reversed(records) if r["event"] == "turn_end"), {})
+    move = sess.turn_move[1].name if sess.turn_move and sess.turn_move[0] == len(sess.user_inputs) else None
+    return {"move": move, "rows": rows, "calls": len(calls),
+            "regens": sum(1 for r in calls if r.get("stop_reason") == "regen_discarded"),
+            "usd": round(sum(r.get("usd") or 0 for r in calls), 5), "seconds": end.get("seconds"),
+            "context": (sess.turn_context or "")[:EXPLAIN_CONTEXT_CHARS]}
+
+
+# A forced tool call (tool_choice "any") skips thinking on Haiku 5.5 (the migration guide): the model calls the tool
+# without reasoning exactly where code's own pick was refused or a price went unanswered. KLIMABOT_FORCED_TOOL_CHOICE=0
+# asks for the tool in the server context instead and leaves the choice to the model (auto), for an A/B on the API —
+# the CLI eval thinks either way and can't show the difference.
+FORCED_TOOL_CHOICE = os.getenv("KLIMABOT_FORCED_TOOL_CHOICE", "1").strip().lower() not in ("0", "off", "false")
+_TOOL_DUE_NOTE = ("V tejto odpovedi najprv zavolaj nástroj (cenu iba cez `quote`, kódy z `lookup_product`), až potom "
+                  "píš zákazníkovi.")
+
+
 def run_user_turn_streaming(user_input):
     """Generator: drive one user turn end-to-end, yielding (event_name, data) tuples.
 
@@ -11502,9 +11688,25 @@ def run_user_turn_streaming(user_input):
       ("state", {...})                 — full CUSTOMER_STATE after it changed
       ("handoff", {"markdown", "path"}) — handoff Markdown after capture_lead
       ("turn_complete", {"tokens": ..., "stop_reason": ...}) — assistant turn ended
+      ("explain", _explain_card())     — why this reply: move, searches, tools, gate, code edits (right before "done")
       ("done", {"session_tokens", "session_usd", "messages"}) — user turn fully done
       ("error", {"message": ...})      — the turn failed; a generic message, never the raw error
     """
+    sess = S()
+    sess.turn_explain, sess.turn_context = [], None
+    turn = _run_user_turn(user_input)
+    try:
+        for event in turn:
+            if event[0] == "done":
+                yield ("explain", _explain_card())
+            yield event
+    finally:
+        turn.close()
+        sess.turn_explain = None
+
+
+def _run_user_turn(user_input):
+    """The turn itself (run_user_turn_streaming documents the events)."""
     sess = S()
 
     user_input = (user_input or "").strip()
@@ -11689,10 +11891,15 @@ def run_user_turn_streaming(user_input):
             note = regen_note_block["text"] if regen_note_block else None
             if force_final:
                 note = f"{note}\n\n{_final_call_note()}" if note else _final_call_note()
-            server_context = build_server_context(note)
             # An offer move's first call must call a tool: drafts that asked instead were the top regeneration.
+            tool_due = not force_final and (force_tool or (calls == 0 and bool(first_tool_choice)))
+            if tool_due and not FORCED_TOOL_CHOICE:
+                note = f"{note}\n\n{_TOOL_DUE_NOTE}" if note else _TOOL_DUE_NOTE
+            server_context = build_server_context(note)
+            if sess.turn_context is None:
+                sess.turn_context = server_context
             extra = ({"tool_choice": {"type": "none"}} if force_final
-                     else {"tool_choice": {"type": "any"}} if force_tool or (calls == 0 and first_tool_choice) else {})
+                     else {"tool_choice": {"type": "any"}} if tool_due and FORCED_TOOL_CHOICE else {})
             force_tool = False
             calls += 1
             try:
@@ -11730,6 +11937,10 @@ def run_user_turn_streaming(user_input):
                 continue
 
             raw_attempt_text = unicodedata.normalize("NFC", _response_text(response))
+            if CITATIONS and search_count and raw_attempt_text.strip():
+                cited = _citations_of(response)
+                log_event("reply_citations", count=len(cited), sources=sorted({c["source"] for c in cited}),
+                          final=response.stop_reason != "tool_use", cited=[c["cited"] for c in cited][:6])
             # Mechanical fixes first (headings, ---, emoji, CZ→SK words, the consent
             # question's wording), so checks only see what's left.
             attempt_text, was_sanitized = sanitize_reply(raw_attempt_text, language)
@@ -11986,16 +12197,14 @@ def run_user_turn_streaming(user_input):
                 and _DIFFERENCE_ASK_RE.search(fold_diacritics(user_input))):
             difference = _difference_text("\n".join(shown_this_turn + [attempt_text]))
             if difference:  # before a closing question, so the reply still ends by asking
-                lines = attempt_text.rstrip().split("\n")
-                parts = _SENTENCE_SPLIT_RE.split(lines[-1])
-                if len(parts) > 1 and parts[-1].rstrip().endswith("?"):
-                    lines[-1] = " ".join(parts[:-1] + [difference, parts[-1]])
-                elif lines[-1].rstrip().endswith("?"):
-                    lines.insert(len(lines) - 1, difference + "\n")
-                else:
-                    lines.append("\n" + difference)
-                attempt_text = "\n".join(lines)
+                attempt_text = _insert_before_question(attempt_text, difference)
                 log_event("difference_appended")
+        # A new offer: the price comparison is code's (_PRICE_COMPARISON_BY_SERVER), unless the reply already states it.
+        elif is_final and language == "sk" and move.name == "nova-ponuka" and new_quotes and attempt_text.strip():
+            difference = _difference_text("\n".join(shown_this_turn + [attempt_text]))
+            if difference:
+                attempt_text = _insert_before_question(attempt_text, difference)
+                log_event("difference_appended", move=move.name)
         # A false claim the reply didn't correct: code states the facts first (QA 2026-11-03, t15: "SHORAI je lacnejšia"
         # got "Výborne, dobrá voľba").
         missed = [c for c in _turn_claims() if not _claim_corrected(c, "\n".join(shown_this_turn + [attempt_text]))]
@@ -12227,7 +12436,9 @@ def run_user_turn_streaming(user_input):
                         yield ("notice", {
                             "text": f"search_knowledge volaný {search_count}× v tomto turn-e (odporúčané max {SEARCH_NOTICE_AFTER})."
                         })
-                tr = {"type": "tool_result", "tool_use_id": block.id, "content": content_str}
+                tr = {"type": "tool_result", "tool_use_id": block.id,
+                      "content": _search_result_blocks(content_str) if CITATIONS and block.name == "search_knowledge"
+                      and not is_error else content_str}
                 if is_error:
                     tr["is_error"] = True
                 tool_results.append(tr)

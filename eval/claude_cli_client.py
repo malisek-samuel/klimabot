@@ -70,6 +70,21 @@ def _field(block, name, default=None):
     return block.get(name, default) if isinstance(block, dict) else getattr(block, name, default)
 
 
+def _result_text(content):
+    """A tool_result's content as text: a string as it is; blocks (bot.py's search_result blocks with
+    KLIMABOT_CITATIONS) as each chunk under its [source] line, the way bot.py writes them without citations."""
+    if isinstance(content, str):
+        return content
+    parts = []
+    for block in content or []:
+        if _field(block, "type") == "search_result":
+            body = "\n".join(_field(t, "text", "") for t in _field(block, "content", []))
+            parts.append(f'[{_field(block, "source", "")}]\n{body}')
+        else:
+            parts.append(_field(block, "text", "") or "")
+    return "\n\n---\n\n".join(parts)
+
+
 def _system_text(system):
     if isinstance(system, str):
         return [system]
@@ -96,7 +111,7 @@ def render_transcript(messages):
                 tid = _field(block, "tool_use_id")
                 err = "true" if _field(block, "is_error") else "false"
                 results.append(f'<tool_result id="{tid}" name="{names.get(tid, "?")}" is_error="{err}">\n'
-                               f'{_field(block, "content")}\n</tool_result>')
+                               f'{_result_text(_field(block, "content"))}\n</tool_result>')
             if results:
                 out.append("<tool_results>\n" + "\n".join(results) + "\n</tool_results>")
             out.extend(texts)
