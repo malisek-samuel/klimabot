@@ -2263,9 +2263,9 @@ class ReviewFixTests(BotTest):
 
     def test_an_empty_reply_is_retried_then_replaced(self):  # 5
         _, shown = self.turn("Ahoj", resp(text("")), resp(text("Dobrý deň, s čím vám pomôžem?")))
-        self.assertIn("s čím vám pomôžem", shown)
+        self.assertIn("s čím ti pomôžem", shown, "an 'Ahoj' gets tykanie (the owner, 2026-11-23)")
         _, shown = self.turn("Ahoj", resp(text("")), resp(text("")), resp(text("")))
-        self.assertEqual(shown, bot._EMPTY_REPLY_FALLBACK["sk"], "never silence")
+        self.assertEqual(shown, bot._EMPTY_REPLY_FALLBACK["sk_ty"], "never silence, in tykanie to an 'Ahoj'")
 
     def test_identical_multi_split_systems_in_one_quote(self):  # 6
         out, ind = "RAS-2M10G3AVG-E", "RAS-B05B2KVG-E2"
@@ -5166,7 +5166,12 @@ class MixedAddressTests(BotTest):
                          "Môžeš si vybrať. Pomôžem ti s výberom a tvoja spálňa bude chladná.")
         consent = "Ak mi necháš meno, odpoviem ti.\n\nSúhlasíte so spracovaním osobných údajov za účelom prípravy cenovej ponuky?"
         self.assertEqual(bot._fix_mixed_address(consent), consent)
-        self.assertEqual(bot._fix_mixed_address("Chcete ponuku? Máte radšej Samsung?"), "Chcete ponuku? Máte radšej Samsung?")
+        # wholly in vykanie: turned too since the owner's decision of 2026-11-23, unless some of it can't be
+        self.assertEqual(bot._fix_mixed_address("Chcete ponuku? Máte radšej Samsung?"), "Chceš ponuku? Máš radšej Samsung?")
+        self.assertEqual(bot._fix_mixed_address("Keďže zatiaľ neviem, čo je pre vás dôležité, vybral som možnosti podľa ceny."),
+                         "Keďže zatiaľ neviem, čo je pre teba dôležité, vybral som možnosti podľa ceny.")  # CLI check 2026-11-29
+        same = "Ak ste už uviedli plochu, napíšte mi aj izby."
+        self.assertEqual(bot._fix_mixed_address(same), same, "'ste uviedli' has no tykanie here: no half-turned reply")
         self.assertFalse(any(v.startswith("oslovenie-mix") for v in bot.validate_assistant_reply(
             bot.sanitize_reply("Ak chceš, ukážem ti obe. Ktorá vám viac vyhovuje?", "sk")[0])))
         self.sess.user_inputs[:] = ["Dobrý deň, chcem klímu."]
@@ -5708,6 +5713,168 @@ class DiagramAndCalcTests(BotTest):
         page = (bot.BOT_DIR / "web" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn('case "diagram":', page)
         self.assertIn('d.src.startsWith("/static/diagrams/")', page, "only the app's own pictures")
+
+
+SALES_Q_TY = bot.CONSENT_QUESTIONS["sales"]["sk_ty"]
+COMPLAINT_Q_TY = bot.CONSENT_QUESTIONS["complaint"]["sk_ty"]
+# vykanie words a code-written text must not show a customer who tyká
+VY_WORDS = re.compile(r"\b(?:vám|vás|vami|váš\w*|vaš\w*|napíšte|zavolajte|necháte|chcete|môžete|rozhodnete|vypnite|"
+                      r"nedotýkajte|vyvetrajte|nepoužívajte|volajte|prepáčte|skúste|začnite|súhlasíte)\b", re.IGNORECASE)
+
+
+class AddressFormTests(BotTest):
+    """The owner, 2026-11-23: the bot addresses the customer the way the customer addresses it — the consent question and
+    every text code writes included (QA of 2026-11-09, p01: a vykanie question in a tykanie chat)."""
+
+    def test_the_consent_question_follows_a_customer_who_tyka(self):
+        _, shown = self.turn("ahoj, chcem klimu do obyvacky 28 m2, posli mi ponuku",
+                             resp(text("Jasné. Pošli mi prosím meno, telefón a obec.")))
+        self.assertTrue(shown.endswith(SALES_Q_TY), shown)
+        self.assertNotIn(SALES_Q, shown)
+        self.turn("Jano Kovac, 0911 000 101, Senec", resp(text("Ďakujem, Jano.")))
+        self.turn("áno, súhlasím", resp(text("Ďakujem, odovzdávam to projektovému manažérovi.")))
+        self.assertEqual(self.sess.consent["purpose"], "sales")
+        self.assertEqual(self.sess.consent["question"], SALES_Q_TY, "the consent record keeps the wording shown")
+        self.assertEqual(cost_report.summarize(self.sess.log_path)["gdpr_status"], "ok")
+
+    def test_a_customer_who_vyka_keeps_the_vykanie_question(self):
+        _, shown = self.turn("Dobrý deň, chcem klímu do obývačky 28 m², pošlite mi ponuku.",
+                             resp(text("Pošlite mi prosím meno, telefón a obec.")))
+        self.assertTrue(shown.endswith(SALES_Q))
+        self.assertNotIn(SALES_Q_TY, shown)
+
+    def test_a_paraphrase_or_the_other_wording_becomes_the_customer_s(self):
+        self.sess.user_inputs[:] = ["čau, môžeš mi poradiť?"]
+        out = bot._canonicalize_consent_question(f"Super, ďakujem.\n\n{SALES_Q}", "sales", "sk")
+        self.assertEqual(out.count(SALES_Q_TY), 1)
+        self.assertNotIn(SALES_Q, out)
+        out = bot._canonicalize_consent_question("Súhlasíte so spracovaním vašich údajov?", "complaint", "sk")
+        self.assertIn(COMPLAINT_Q_TY, out)
+        self.assertEqual(bot._consent_question_found(f"Ďakujem.\n\n{COMPLAINT_Q_TY}"), ("complaint", COMPLAINT_Q_TY))
+        self.assertFalse(any(v.startswith(("oslovenie-mix", "vykanie")) for v in bot.validate_assistant_reply(
+            f"Ďakujem, máš to tam. Ak mi necháš meno, ozve sa ti projektový manažér.\n\n{SALES_Q_TY}")))
+        found = bot.validate_assistant_reply(f"Ďakujem, máš to tam. Napíšte mi meno.\n\n{SALES_Q_TY}")
+        self.assertTrue(any(v.startswith("oslovenie-mix") for v in found), "a mix beside the question still counts")
+
+    def test_both_audits_accept_both_wordings(self):
+        for question, purpose, captured in ((SALES_Q_TY, "sales", "lead_captured"),
+                                            (COMPLAINT_Q_TY, "complaint", "complaint_captured")):
+            path = TMP / "logs" / f"audit_ty_{next(_ids)}.jsonl"
+            path.write_text("\n".join(json.dumps({"ts": "2026-11-23T10:00:00", **e}, ensure_ascii=False) for e in (
+                {"event": "assistant_reply", "text": f"Ďakujem.\n\n{question}"}, {"event": "user_input", "text": "Áno, súhlasím"},
+                {"event": captured, "name": "Jano"})), encoding="utf-8")
+            self.assertEqual(cost_report.summarize(path)["gdpr_status"], "ok", purpose)
+        spec = importlib.util.spec_from_file_location("klimabot_analyze", REPO / "eval" / "analyze.py")
+        analyze = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(analyze)
+        self.assertIn(SALES_Q_TY, analyze.QUESTIONS["sales"])
+        self.assertIn(COMPLAINT_Q_TY, analyze.QUESTIONS["complaint"])
+        self.assertTrue(bot._PII_PROTECTED_RE.search(SALES_Q_TY), "the audit needs the wording unmasked")
+
+    def test_code_written_texts_follow_the_customer(self):
+        def texts():
+            return {"withdrawal": bot._withdrawal_text("sk"), "complaint ask": bot._complaint_ask_text("sk"),
+                    "later contact": bot._later_contact_text("sk"), "complaint contact": bot._complaint_contact_text("sk"),
+                    "industrial": bot._industrial_contact_text("sk"), "offline": bot._landing_text("offline", "sk"),
+                    "limit": bot._landing_text("limit", "sk"), "safety": bot._addressed(bot._SAFETY_FIRST, "sk"),
+                    "error": bot._addressed(bot._ERROR_REPLY, "sk"),
+                    "empty": bot._addressed(bot._EMPTY_REPLY_FALLBACK, "sk"), "crisis": bot._crisis_text()}
+        self.sess.user_inputs[:] = ["ahoj, mas nieco do haly?"]
+        for name, shown in texts().items():
+            self.assertIsNone(VY_WORDS.search(shown), f"{name}: {shown}")
+        self.assertIn("napíš nám na", bot._contact_offer())
+        self.sess.user_inputs[:] = ["Dobrý deň, máte niečo do haly?"]
+        for name, shown in texts().items():
+            self.assertNotRegex(shown, r"\b(?:napíš|zavolaj|necháš|rozhodneš|môžeš|ti|ťa|tvoj\w*)\b", name)
+        self.assertIn("napíšte nám na", bot._contact_offer())
+
+    def test_the_system_prompt_stays_the_same_for_everyone(self):
+        self.sess.user_inputs[:] = ["ahoj"]
+        self.assertIn("napíšte nám na", bot.STATIC_SYSTEM_TEXT, "built at import, cached: never in tykanie")
+        self.assertNotIn("odpovedaj jeho jazykom", bot.STATIC_SYSTEM_TEXT, "Slovak only (the owner, 2026-11-09)")
+        self.assertIn("Hľadaj po jednom", bot.STATIC_SYSTEM_TEXT)
+
+    def test_tykanie_after_a_preposition_takes_the_long_form(self):
+        self.assertEqual(bot._to_tykanie("Čo je pre vás dôležité? Vám odporúčam SEIYA. Záleží na vás. Rád sa s vami "
+                                         "stretnem. O vás nič nevieme. Pomôžem vám, ozvem sa k vám."),
+                         "Čo je pre teba dôležité? Tebe odporúčam SEIYA. Záleží na tebe. Rád sa s tebou stretnem. "
+                         "O tebe nič nevieme. Pomôžem ti, ozvem sa k tebe.")
+        self.assertEqual(bot._as_tykanie("Povedz: „Keďže zatiaľ neviem, čo je pre vás dôležité, vybral som možnosti.“"),
+                         "Povedz: „Keďže zatiaľ neviem, čo je pre teba dôležité, vybral som možnosti.“")
+        self.sess.user_inputs[:] = ["ahoj, chcem klimu do spalne 18 m2"]
+        self.assertEqual(bot._fix_mixed_address("Môžeš si vybrať. Čo je pre vás dôležité?"),
+                         "Môžeš si vybrať. Čo je pre teba dôležité?")
+        self.sess.user_inputs[:] = ["Mám horúčku, aký liek?"]
+        directive = bot.next_move().directive
+        self.sess.user_inputs[:] = ["ahoj, mam horucku, aky liek?"]
+        self.assertIsNone(VY_WORDS.search(" ".join(re.findall(r"„[^“]*“", bot._as_tykanie(directive)))), directive)
+
+    def test_who_tyka(self):
+        for said, ty in (("A ty si robot?", True), ("Čo mi odporúčaš?", True), ("uz som ti to pisal", True),
+                         ("Čau, kolko to stoji?", True), ("Pošli mi ponuku.", True), ("Máš niečo lacnejšie?", True),
+                         ("Sused vravel, že si kúpil Samsung.", False), ("Ti istí ľudia mi montovali okná.", False),
+                         ("ti isti ludia mi montovali okna", False), ("Máte niečo lacnejšie?", False),
+                         ("Ty ceny jsou vysoké.", False), ("Keď si zapnem klímu, bude hučať?", False),
+                         ("Výber mi príde malý.", False), ("vyber mi tu lepsiu", True), ("Poraď mi.", True),
+                         ("Pořád nevím.", False)):
+            self.sess.user_inputs[:] = [said]
+            self.assertEqual(bot._customer_tyka(), ty, said)
+
+
+class SizesWithoutUnitTests(BotTest):
+    """2026-11-23: what dd5e90e didn't read, each time the size question came again (QA of 2026-11-09, p01)."""
+
+    def say(self, *messages):
+        self.sess.user_inputs[:] = list(messages)
+        return sorted(bot._customer_rooms()[0])
+
+    def test_a_list_answering_the_size_question(self):
+        self.assertEqual(self.say("Chcem klímu do spálne a obývačky.", "12 a 20"), [12, 20])
+        self.assertEqual(bot.next_move().name, "zisti-priority")
+        self.assertEqual(self.say("Mám 3 izby.", "18, 14 a 11"), [11, 14, 18])
+        self.assertEqual(self.say("Trojizbový byt, chceme do všetkých izieb.", "20, 15, 12"), [12, 15, 20])
+        self.assertEqual(self.say("Mám 2 izby.", "prvá má 15, druhá 20"), [15, 20])
+        self.assertEqual(self.say("Chcem klímu do spálne.", "15"), [15])
+        self.assertEqual(self.say("spálňa 14 m2", "a ešte obývačka a kuchyňa", "20 a 10"), [10, 14, 20])
+
+    def test_rooms_read_by_position_can_be_corrected_and_dropped(self):
+        self.assertEqual(self.say("Chcem do spálne a obývačky.", "12 a 20", "Spálňa má vlastne 14."), [14, 20])
+        self.assertEqual(self.say("Chcem do spálne a obývačky.", "12 a 20", "Obývačku vynechajme."), [12])
+
+    def test_dimensions_and_number_words(self):
+        self.assertEqual(self.say("Do spálne 3x4 metre."), [12])
+        self.assertEqual(self.say("Chcem do spálne.", "4 na 5 metrov"), [20])
+        self.assertEqual(self.say("Chcem do spálne.", "rozmery 3,5 x 4 m"), [14])
+        self.assertEqual(self.say("spálňa 3x4"), [12])
+        self.assertEqual(self.say("Chcem do obývačky.", "dvadsaťpäť metrov štvorcových"), [25])
+        self.assertEqual(self.say("Chcem 2x 20 m2"), [20], "two rooms of 20 m², not dimensions")
+        self.assertEqual(self.say("Chcem do spálne.", "tri metre potrubia"), [])
+        self.assertEqual(self.say("Spálňa 3x4 m a obývačka 4x5 m."), [12, 20])
+        kept = "Spálňa má 12 m² a obývačka 20 m², na každú stačí menší výkon."
+        self.assertEqual(bot._drop_invented_m2(kept), kept, "12 and 20 m² are the customer's, from the dimensions")
+
+    def test_numbers_that_are_not_sizes(self):
+        for messages in (("Mám 2 deti a psa.", "12 a 20"), ("Chcem do spálne a obývačky.", "teplota 26 a 28"),
+                         ("Chcem do spálne a obývačky.", "12 a 20 kW"), ("Chcem do spálne a obývačky.", "Montáž 12 a 20 júna?"),
+                         ("Chcem do spálne.", "2"), ("Mám 3 izby.", "0905 12 34 56"), ("Chcem 2 klímy.", "12 a 20"),
+                         ("Mám 2 izby.", "12 a 20 €"), ("Chcem do spálne a obývačky.", "Byt je z roku 2015, 12 a 20"),
+                         ("Mám 3 izby.", "izby majú 3 okná")):
+            self.assertEqual(self.say(*messages), [], messages)
+
+    def test_numbers_left_unread_get_an_example_in_m2(self):
+        self.sess.user_inputs[:] = ["Chcem klímu.", "12 a 20"]
+        move = bot.next_move()
+        self.assertEqual(move.name, "zisti-priestor")
+        self.assertIn("v m² s príkladom", move.directive)
+        self.sess.user_inputs[:] = ["Chcem klímu."]
+        self.sess.turn_move = None
+        self.assertNotIn("s príkladom", bot.next_move().directive)
+
+    def test_a_power_class_is_no_filtration_tier(self):  # BTU → kW answer cut as interne-info (eval of 2026-11-22)
+        self.sess.user_inputs[:] = ["Koľko kW je 9000 BTU?"]
+        self.assertEqual(bot._internal_leak_sentences("Výrobcovia to zaokrúhľujú na triedu 2,6 kW."), [])
+        self.assertEqual(bot._internal_leak_sentences("Patrí do triedy 3,5 kW."), [])
+        self.assertTrue(bot._internal_leak_sentences("Má filtráciu triedy 2."))
 
 
 if __name__ == "__main__":

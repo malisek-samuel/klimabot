@@ -61,6 +61,17 @@ def read_areas(text):
     return sorted(bot._customer_m2())
 
 
+def read_areas_answer(text):
+    """Messages separated by "|": the rooms, then the answer to the size question."""
+    _session(*(m.strip() for m in text.split("|")))
+    return sorted(bot._customer_m2())
+
+
+def read_address(text):
+    _session(text)
+    return bot._customer_tyka()
+
+
 def read_wish(regex):
     def reader(text):
         _session(text)
@@ -113,6 +124,29 @@ NOT_AREAS = [
     ("Spálňa je na 2. poschodí.", []), ("Mám 2 deti a psa.", []), ("Byt je z roku 1985.", []), ("Máme 3 izby.", []),
     ("Detská izba 10 rokov stará.", []), ("Chcem 2 klimatizácie.", []),
 ]
+
+# 2026-11-23: an answer to the size question, read by the rooms named or counted before it.
+AREAS_ANSWER = [
+    ("Chcem klímu do spálne a obývačky. | 12 a 20", [12.0, 20.0]), ("Mám 3 izby. | 18, 14 a 11", [11.0, 14.0, 18.0]),
+    ("Mám 2 izby. | Jedna 15, druhá 20.", [15.0, 20.0]), ("Chcem klímu do spálne. | 15", [15.0]),
+    ("Chcem klímu do spálne. | Má 3 x 4 metre.", [12.0]), ("Chcem klímu do spálne. | 4 na 5 metrov.", [20.0]),
+    ("Chcem klímu do obývačky. | Pätnásť štvorcových metrov.", [15.0]),
+    ("Chcem chladiť spálňu a obývačku. | Asi 12 a 20, kuchyňu nie.", [12.0, 20.0]),
+]
+NOT_AREAS_ANSWER = [
+    ("Mám 2 deti a psa. | 12 a 20", []), ("Chcem klímu do spálne a obývačky. | Teplota 26 a 28.", []),
+    ("Chcem klímu do spálne a obývačky. | 12 a 20 kW", []), ("Mám 3 izby. | 0905 12 34 56", []),
+    ("Chcem klímu do spálne. | 2", []), ("Mám 2 izby. | 12 a 20 €", []),
+]
+# The customer's form of address (the owner, 2026-11-23: the bot answers in the same one).
+ADDRESS = [(t, True) for t in (
+    "Môžeš mi poradiť klímu do spálne?", "Povedz mi, koľko to stojí.", "A ty si robot?", "Čo mi odporúčaš?",
+    "Máš niečo lacnejšie?", "Pošli mi ponuku.", "Už som ti to písal, spálňa 14 m2.", "Čau, potrebujem klímu.",
+)] + [(t, False) for t in (
+    "Môžete mi poradiť klímu do spálne?", "Koľko to stojí?", "Máte niečo lacnejšie?", "Pošlite mi ponuku.",
+    "Sused vravel, že si kúpil Samsung.", "Keď si zapnem klímu, bude hučať?", "Chcem klímu do spálne 14 m2.",
+)]
+ADDRESS_TRANSFORMS = {k: v for k, v in TRANSFORMS.items() if k != "informal greeting"}  # "ahoj" is tykanie itself
 
 CHEAP = [(t, True) for t in (
     "Čo najlacnejšie.", "Chcem najlacnejšiu.", "Hlavne lacno.", "Nech to nie je drahé.", "Najdôležitejšia je cena.",
@@ -168,6 +202,9 @@ FAMILIES = {
     "areas, two rooms": (read_areas, AREAS_TWO, TRANSFORMS, UNITS),
     "areas, no unit": (read_areas, AREAS_NO_UNIT, TRANSFORMS, None),
     "not an area": (read_areas, NOT_AREAS, TRANSFORMS, None),
+    "areas, answer to the size question": (read_areas_answer, AREAS_ANSWER, TRANSFORMS, None),
+    "not an area, answer to the size question": (read_areas_answer, NOT_AREAS_ANSWER, TRANSFORMS, None),
+    "form of address": (read_address, ADDRESS, ADDRESS_TRANSFORMS, None),
     "size known (first message)": (read_size_known, SIZE_KNOWN, TRANSFORMS, UNITS),
     "wish: lowest price": (read_wish(bot._CHEAP_WISH_RE), CHEAP, TRANSFORMS, None),
     "wish: filtration": (read_wish(bot._ALLERGY_RE), FILTRATION, TRANSFORMS, None),

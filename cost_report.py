@@ -54,8 +54,10 @@ PRICE_CACHE_READ = _PRICES["cache_read"]
 # the customer's very next message said an explicit yes (and no refusal), and only then
 # lead_captured. See knowledge/rules/feedback_handoff_zapis_z_rozhovoru.md Section 3.
 _PHRASES = json.loads((Path(__file__).resolve().parent / "config" / "consent_phrases.json").read_text(encoding="utf-8"))
-# Every wording the audit recognises, current and previous (older logs keep passing).
-CONSENT_QUESTIONS = {purpose: [q["sk"]] for purpose, q in _PHRASES["questions"].items()}
+# Every wording the audit recognises: current (vykanie and, since 2026-11-23, tykanie for a customer who tyká) and
+# previous (older logs keep passing).
+CONSENT_QUESTIONS = {purpose: [q["sk"], *([q["sk_ty"]] if q.get("sk_ty") else [])]
+                     for purpose, q in _PHRASES["questions"].items()}
 for _purpose, _old in _PHRASES.get("previous_questions", {}).items():
     if not _purpose.startswith("_"):
         CONSENT_QUESTIONS.setdefault(_purpose, []).extend(_old)

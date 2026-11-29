@@ -46,7 +46,7 @@ flowchart TD
 | `vlastna-montaz` | the customer installs a unit themselves | no advice; the PM or the company contact |
 | `odvolany` | the customer withdrew consent or asked for erasure | an answer to what they wrote; nobody will call, and the reply may not say otherwise. Taking it back gets the canonical question from code |
 | `zapis` / `po-zapise` | sales consent recorded, lead not yet / already written | only the missing contact details, `capture_lead`; afterwards follow-up questions, and code adds what the customer writes to the PM's brief |
-| `zisti-priestor` | no m², kW or code yet, and the customer didn't say they don't know | the type of space and its m², at most two questions, no prices |
+| `zisti-priestor` | no m², kW or code yet, and the customer didn't say they don't know | the type of space and its m², at most two questions, no prices; numbers in the latest message that code couldn't read as areas: one request for each room's area in m² with an example, no "please confirm" (2026-11-23) |
 | `zisti-izby` | a multi-room flat or house, or one named only by its total, with no answer about the rooms; asked once | which rooms and their m² |
 | `zisti-priority` | size known, no price question so far, no wish, not asked yet | one question about what matters |
 | `ponuka` | the first offer is due (`_offer_due`, a price question or wishes known) | two options, each priced by `quote` (code-picked sets when `_suggested_sets` finds them; code-picked multi-splits for 2–5 rooms, `_suggested_multis`) |

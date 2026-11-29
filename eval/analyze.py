@@ -19,8 +19,8 @@ CODE_FIELDS = ("set", "model", "indoor", "outdoor", "code")
 FOLDERS = {"single_split": "single_split", "multi_split": "multi_split",
            "light_commercial": "commercial", "accessories": "accessories"}
 PHRASES = json.loads((REPO / "config" / "consent_phrases.json").read_text(encoding="utf-8"))
-# Every wording the audit recognises, current and previous (older logs keep passing).
-QUESTIONS = {purpose: [q["sk"]] for purpose, q in PHRASES["questions"].items()}
+# Every wording the audit recognises: current (vykanie and, since 2026-11-23, tykanie) and previous (older logs keep passing).
+QUESTIONS = {purpose: [q["sk"], *([q["sk_ty"]] if q.get("sk_ty") else [])] for purpose, q in PHRASES["questions"].items()}
 for _purpose, _old in PHRASES.get("previous_questions", {}).items():
     if not _purpose.startswith("_"):
         QUESTIONS.setdefault(_purpose, []).extend(_old)
