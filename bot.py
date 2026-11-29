@@ -8890,6 +8890,54 @@ def _drop_invented_m2(text):
     return _tidy_after_cut("\n".join(kept)) or text
 
 
+def _drop_sentences(text, drop):
+    """The reply without the sentences `drop` picks, or None when it picks none (or would leave nothing). `drop` sees
+    each sentence once, in order."""
+    lines = [_SENTENCE_SPLIT_RE.split(line) for line in text.split("\n")]
+    marks = [[drop(x) for x in parts] for parts in lines]
+    if not any(any(m) for m in marks):
+        return None
+    return _tidy_after_cut("\n".join(" ".join(x for x, d in zip(parts, m) if not d) for parts, m in zip(lines, marks))) or None
+
+
+# What the self-installation move forbids, asked anyway: "Stačí mi poznať typ priestoru a jeho približnú plochu v m²."
+# after "Ako ju mám nainštalovať?" (direction run of a2ad45c, vlastna_montaz). The owner (2026-10-21): no m², rooms or
+# features questions until the customer asks to buy.
+_DISCOVERY_TOPIC_RE = re.compile(r"\bploch\w*|m²|\bm2\b|\bizb\w*|\bmiestnos\w*|\bpriestor\w*|\bfunkci\w*", re.IGNORECASE)
+_DISCOVERY_CUE_RE = re.compile(r"\?|\bsta[čc]\w*\s+mi\b|\bpotreb\w*\s+(?:by\s+som\s+)?(?:vedie[ťt]|pozna[ťt])|\bpozna[ťt]\b|"
+                               r"\bvedie[ťt]\b|\b(?:nap[íi]š\w*|povedz\w*|po[šs]li\w*|zadaj\w*|uve[ďd]\w*)\s+mi\b", re.IGNORECASE)
+
+
+def _drop_discovery_questions(text):
+    out = _drop_sentences(text, lambda x: bool(_DISCOVERY_TOPIC_RE.search(x) and _DISCOVERY_CUE_RE.search(x)))
+    if out is None:
+        return text
+    log_event("discovery_question_dropped")
+    return out
+
+
+# "…nechajte svoje kontaktné údaje a projektový manažér sa vám ozve. Ak mi necháte meno a telefón či e-mail, projektový
+# manažér sa vám ozve." (direction run of a2ad45c, hala): the callback said twice in one reply. The first one stays; a
+# sentence with a figure or an e-mail address is never dropped.
+_CALLBACK_PROMISE_RE = re.compile(r"\bsa\s+(?:vám|vam|ti)\s+(?:\w+\s+)?(?:ozve|ozvú|ozvu|ozveme|ozvem)\b", re.IGNORECASE)
+
+
+def _drop_repeated_callback(text):
+    seen = []
+
+    def drop(sentence):
+        if not _CALLBACK_PROMISE_RE.search(sentence):
+            return False
+        seen.append(sentence)
+        return len(seen) > 1 and not re.search(r"\d|@", sentence)
+
+    out = _drop_sentences(text, drop)
+    if out is None:
+        return text
+    log_event("repeated_callback_dropped")
+    return out
+
+
 # What the customer was already told, said again (the AI review's flow findings, API run of e695916): a complaint got
 # "Keď odsúhlasíte otázku na súhlas, odovzdám reklamáciu…" four turns running, and every answer re-explained the
 # recycling fee and the installation.
@@ -10158,6 +10206,25 @@ def _budget_note():
             "sa do neho zmestí; ak ho prekračuje a `quote` vrátil `cheaper_alternative`, naceň ju a ukáž aj tú." + install)
 
 
+def _priority_options(place_text):
+    """What the priorities question offers, and whether the place is commercial (that move also asks about a ceiling).
+    Wi-Fi and design are no priorities in a practice or an office (QA 2026-11-01); an office gets wall sets like a flat
+    (the owner, 2026-11-09), so no ceiling question there."""
+    if _INFERRED_COMMERCIAL_RE.search(place_text) or any(rx.search(place_text) for rx in _EXPLICIT_COMMERCIAL_RES.values()):
+        return "tichý chod, filtrácia vzduchu, cena", True
+    if _OFFICE_RE.search(place_text):
+        return "tichý chod, filtrácia vzduchu, čo najnižšia cena", False
+    return "tichý chod, filtrácia vzduchu, Wi-Fi ovládanie z mobilu, dizajn, čo najnižšia cena", False
+
+
+def _priorities_question_text():
+    """The priorities question from code, for a `zisti-priority` reply that asked nothing: "Ďakujem za opravu, spálňa má
+    teda 20 m² a detská izba 15 m². Podľa toho vyberiem vhodný rad." left the customer with nothing to answer (direction
+    run of a2ad45c, pocuvanie_2026_11_09)."""
+    first, _, last = _priority_options(_place_text())[0].rpartition(", ")
+    return f"Čo je pre {'teba' if _tyka() else 'vás'} pri výbere najdôležitejšie: {first} alebo {last}?"
+
+
 def _rooms_limit_note():
     """More rooms than one outdoor unit takes (QA 2026-11-01: "jedna vonkajšia na 6 izieb" promised, then taken back)."""
     if len(_customer_rooms()[0]) < 6:
@@ -10425,19 +10492,12 @@ def _sales_move(latest):
     place_text = _place_text()
     reask = _priorities_unanswered(latest)
     if reask or not (_offer_due(latest) or price_question or _preferences_known() or _SERVER_ROOM_RE.search(place_text)):
-        # Wi-Fi and design are no priorities in a practice or an office (QA 2026-11-01); an office gets wall sets like a
-        # flat (the owner, 2026-11-09), so no ceiling question there.
-        commercial = _INFERRED_COMMERCIAL_RE.search(place_text) or any(rx.search(place_text) for rx in _EXPLICIT_COMMERCIAL_RES.values())
-        wishes = ("Je to komerčný priestor: opýtaj sa, či má podhľad, a čo je dôležité (tichý chod, filtrácia vzduchu, cena)"
-                  if commercial else
-                  "Pred prvou ponukou sa jednou otázkou opýtaj, čo je pre zákazníka dôležité (tichý chod, filtrácia "
-                  "vzduchu, čo najnižšia cena)" if _OFFICE_RE.search(place_text) else
-                  "Pred prvou ponukou sa jednou otázkou opýtaj, čo je pre zákazníka dôležité (tichý chod, filtrácia "
-                  "vzduchu, Wi-Fi ovládanie z mobilu, dizajn, čo najnižšia cena)")
+        options, commercial = _priority_options(place_text)
+        wishes = (f"Je to komerčný priestor: opýtaj sa, či má podhľad, a čo je dôležité ({options})" if commercial else
+                  f"Pred prvou ponukou sa jednou otázkou opýtaj, čo je pre zákazníka dôležité ({options})")
         if reask:
             wishes = ("Zákazník opravil izby alebo plochu, ale na otázku, čo je preň dôležité, neodpovedal: jednou vetou "
-                      "potvrď opravené údaje a túto otázku zopakuj ešte raz, krátko, s tými istými možnosťami (tichý chod, "
-                      "filtrácia vzduchu, Wi-Fi ovládanie z mobilu, dizajn, čo najnižšia cena)")
+                      f"potvrď opravené údaje a túto otázku zopakuj ešte raz, krátko, s tými istými možnosťami ({options})")
         return Move("zisti-priority", f"Plochu poznáš. {wishes}, a podľa toho vyber rad. Nenaceňuj ešte a nepýtaj sa na "
                     "značku ani rozpočet." + _rooms_limit_note() + _NO_KW_YET, None)
     directive = ("Teraz príde prvá ponuka: naceň dve možnosti, každú vlastným `quote`, a uveď ich ceny s DPH; potom sa "
@@ -11947,6 +12007,12 @@ def run_user_turn_streaming(user_input):
             attempt_text = _drop_kw_sentences(attempt_text)
         if is_final and move.name.startswith("zisti-"):
             attempt_text = _drop_invented_m2(attempt_text)
+        if (is_final and move.name == "zisti-priority" and attempt_text.strip() and "?" not in attempt_text
+                and not re.search(r"d[ôo]le[žz]it|priorit", attempt_text, re.IGNORECASE)):
+            attempt_text = f"{attempt_text.rstrip()}\n\n{_priorities_question_text()}"
+            log_event("priorities_question_appended")
+        if is_final and move.name == "vlastna-montaz" and not _PRICE_QUESTION_RE.search(user_input):
+            attempt_text = _drop_discovery_questions(attempt_text)
         # An undersized set shown with no word about it gets the warning from code, once per set.
         if is_final and attempt_text.strip() and not _UNDERSIZE_TALK_RE.search(attempt_text):
             unwarned = [q for q in _quotes_in_reply([q for q in sess.quotes if q.get("undersized")], attempt_text)
@@ -12025,6 +12091,8 @@ def run_user_turn_streaming(user_input):
               and COMPANY_EMAIL not in attempt_text and not _contact_shown_recently()):
             attempt_text = f"{attempt_text.rstrip()}\n\n{_later_contact_text(language)}"
             log_event("company_contact_appended", reason="refused" if consent_event == "refused" else "declined")
+        if is_final and attempt_text.strip():
+            attempt_text = _drop_repeated_callback(attempt_text)
 
         # History = exactly what the customer saw, plus the tool calls.
         content = ([{"type": "text", "text": attempt_text}] if attempt_text.strip() else []) + tool_blocks

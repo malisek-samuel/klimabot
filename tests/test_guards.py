@@ -1619,6 +1619,9 @@ SPEND_CAP_BODY = {"type": "error", "error": {"type": "rate_limit_error", "messag
                                              "details": {"error_code": "enforced_spend_limit_reached"}}}
 BUSY_BODY = {"type": "error", "error": {"type": "rate_limit_error", "message": "Rate limited."}}
 ANSWER = "Máme nástenné klimatizácie Samsung a Toshiba."
+# What code adds to a `zisti-priority` reply that asks nothing (a 14 m² bedroom, no priorities yet; direction run of a2ad45c)
+PRIORITIES_Q = ("Čo je pre vás pri výbere najdôležitejšie: tichý chod, filtrácia vzduchu, Wi-Fi ovládanie z mobilu, dizajn "
+                "alebo čo najnižšia cena?")
 
 
 class SpendTests(BotTest):
@@ -1742,7 +1745,7 @@ class ModelCallTests(BotTest):
         lookup = tool("lookup_product", model_code=AR30_SET[0])
         _, shown = self.turn("Hľadám klímu do spálne 14 m².", resp(think, hidden, lookup),
                              resp(NS(type="thinking", thinking="", signature="sig-2"), text(ANSWER)))
-        self.assertEqual(shown, ANSWER)
+        self.assertEqual(shown, f"{ANSWER}\n\n{PRIORITIES_Q}")
         first, second = bot.client.calls
         a, b = first["messages"], second["messages"]
         self.assertEqual(_plain(b[:len(a)]), _plain(a), "a turn's requests are append-only, its first context included")
@@ -1815,10 +1818,10 @@ class ViewAndCacheTests(BotTest):
                              resp(text("Pre 14 m² odporúčam výkon 2,5 kW. Najprv overím presné kódy."),
                                   tool("lookup_product", model_code=AR30_SET[0])),
                              resp(text(ANSWER)))
-        self.assertEqual(shown, ANSWER)
+        self.assertEqual(shown, f"{ANSWER}\n\n{PRIORITIES_Q}")
         stored = [b["text"] for m in self.sess.conversation if m["role"] == "assistant"
                   for b in m["content"] if isinstance(b, dict) and b.get("type") == "text"]
-        self.assertEqual(stored, [ANSWER], "history = what was shown")
+        self.assertEqual(stored, [shown], "history = what was shown")
         self.assertEqual(bot._drop_narration("Pozriem sa na modely, chcete aj Wi-Fi?")[1], [], "questions stay")
         sample = ("Áno, Toshiba SEIYA má Wi-Fi. Skúšam ti cenu:\n\nKeďže si neuviedol model, beriem najekonomickejší "
                   "rad Toshiba s WiFi a vypočítavam ti ponuku:")
@@ -2827,7 +2830,7 @@ class SpellingTests(BotTest):
         self.assertIn("poviedate", json.dumps(bot.client.calls[1]["messages"], ensure_ascii=False))
         # Still misspelled after it: shown and logged, no second regeneration for spelling.
         _, shown = self.turn("A čo ešte?", resp(text(self.BROKEN)), resp(text(self.BROKEN)))
-        self.assertEqual(shown, self.BROKEN)
+        self.assertEqual(shown, f"{self.BROKEN}\n\n{PRIORITIES_Q}")
         self.assertIn("pravopis-slovo", self.log_text())
 
     def test_an_english_reply_is_regenerated_in_slovak(self):  # the owner, 2026-11-09: no English replies
@@ -5875,6 +5878,49 @@ class SizesWithoutUnitTests(BotTest):
         self.assertEqual(bot._internal_leak_sentences("Výrobcovia to zaokrúhľujú na triedu 2,6 kW."), [])
         self.assertEqual(bot._internal_leak_sentences("Patrí do triedy 3,5 kW."), [])
         self.assertTrue(bot._internal_leak_sentences("Má filtráciu triedy 2."))
+
+
+class DirectionRunA2ad45cTests(BotTest):
+    """What the direction run of a2ad45c (2026-11-29) caught: replies the move's directive forbade or left unfinished."""
+
+    def test_no_discovery_question_after_a_self_installation_question(self):
+        _, shown = self.turn(
+            "Kúpil som si klimatizáciu Samsung a chcem si ju namontovať sám. Ako ju mám nainštalovať?",
+            resp(text("Dobrý deň, rád pomôžem. Otázky k montáži však rieši náš projektový manažér, nie chatbot. Ak už bol "
+                      "na obhliadke, obráťte sa priamo na neho. Ak nie, napíšte nám na info@klimabot.example.\n\n"
+                      "Ak ešte uvažujete o nákupe ďalšej klimatizácie, s radosťou vám pripravím cenovú ponuku. Stačí mi "
+                      "poznať typ priestoru a jeho približnú plochu v m².")))
+        self.assertEqual(self.sess.turn_move[1].name, "vlastna-montaz")
+        self.assertNotIn("m²", shown)
+        self.assertIn("info@klimabot.example", shown)
+        self.assertIn("s radosťou vám pripravím cenovú ponuku", shown)
+        self.assertIn('"event": "discovery_question_dropped"', self.log_text())
+        kept = "Otázky k montáži rieši projektový manažér, ktorý pozná váš priestor. Napíšte nám na info@klimabot.example."
+        self.assertEqual(bot._drop_discovery_questions(kept), kept)
+
+    def test_a_priorities_reply_without_a_question_gets_one(self):
+        self.turn("ahoj, chcem klimatizaciu do bytu", resp(text("Ahoj, aké izby chceš chladiť a koľko m² má každá?")))
+        self.turn("chcem chladit spalnu a detsku izbu, 15 a 20 m2",
+                  resp(text("Ďakujem. Čo je pre teba najdôležitejšie: tichý chod, filtrácia, Wi-Fi, dizajn alebo cena?")))
+        _, shown = self.turn("spalna ma 20 a detska izba 15",
+                             resp(text("Ďakujem za opravu, spálňa má teda 20 m² a detská izba 15 m². Podľa toho vyberiem vhodný rad.")))
+        self.assertEqual(self.sess.turn_move[1].name, "zisti-priority")
+        self.assertTrue(shown.endswith("Čo je pre teba pri výbere najdôležitejšie: tichý chod, filtrácia vzduchu, Wi-Fi "
+                                       "ovládanie z mobilu, dizajn alebo čo najnižšia cena?"), shown)
+        self.sess.user_inputs[:] = ["Dobrý deň, kancelária 30 m2."]
+        self.assertEqual(bot._priorities_question_text(),
+                         "Čo je pre vás pri výbere najdôležitejšie: tichý chod, filtrácia vzduchu alebo čo najnižšia cena?")
+
+    def test_the_callback_is_promised_once_per_reply(self):
+        reply = ("Výrobné haly navrhuje individuálne projektový manažér.\n\nMôžete nám napísať na info@klimabot.example, "
+                 "alebo nám nechajte svoje kontaktné údaje a projektový manažér sa vám ozve. Ak mi necháte meno a telefón "
+                 "či e-mail, projektový manažér sa vám ozve.")
+        _, shown = self.turn("Potrebujem klimatizovať výrobnú halu, má 400 m2.", resp(text(reply)))
+        self.assertEqual(shown.count("sa vám ozve"), 1, shown)
+        self.assertIn("info@klimabot.example", shown)
+        self.assertTrue(shown.endswith(SALES_Q), "the request for the contact still gets the consent question")
+        kept = "Projektový manažér sa vám ozve. Po súhlase sa vám ozve do 1 pracovného dňa."
+        self.assertEqual(bot._drop_repeated_callback(kept), kept, "a sentence with a figure stays")
 
 
 if __name__ == "__main__":
