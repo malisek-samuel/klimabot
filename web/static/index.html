@@ -432,6 +432,54 @@
     .qc-notes { list-style: none; margin: 0; padding: 12px 18px 4px; font-size: 12.5px; color: var(--text-3); display: grid; gap: 3px; }
     .qc-foot { display: flex; justify-content: flex-end; padding: 8px 18px 16px; }
 
+    /* Versus window: per brand the cheaper set next to the better one, every figure from quote() and the price lists.
+       The best value of each attribute is bold; on a narrow screen the table scrolls sideways inside the card. */
+    .versus-card {
+      position: relative; width: min(100%, 720px); border-radius: 18px; overflow: hidden;
+      background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-lg);
+    }
+    .versus-card::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--grad-brand); }
+    .vs-scroll {
+      overflow-x: auto; overscroll-behavior-x: contain; padding: 4px 12px 12px;
+      scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent;
+    }
+    .vs-scroll::-webkit-scrollbar { height: 6px; }
+    .vs-scroll::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; }
+    .vs-hint { margin: 0; padding: 0 18px 2px; font-size: 12px; font-weight: 600; color: var(--accent-text); }
+    .vs-hint[hidden] { display: none; }
+    .vs-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 12px; }
+    .vs-table { width: 100%; min-width: 560px; border-collapse: separate; border-spacing: 8px; table-layout: fixed; }
+    .vs-table th { font-size: 12.5px; font-weight: 700; color: var(--text-2); text-align: left; }
+    .vs-table thead th { padding: 2px 6px; text-transform: uppercase; letter-spacing: .04em; }
+    .vs-table thead th:first-child { width: 92px; }
+    .vs-table tbody th { vertical-align: top; padding: 12px 4px 0 2px; font-size: 14px; color: var(--text); }
+    .vs-alt { display: block; margin-top: 2px; font-size: 11.5px; font-weight: 600; color: var(--text-3); text-transform: none; }
+    .vs-table td { vertical-align: top; padding: 0; height: 1px; }  /* 1px: cells stretch to the row */
+    .vs-cell {
+      height: 100%; display: flex; flex-direction: column; gap: 8px; padding: 12px 13px 13px; border-radius: 14px;
+      background: var(--surface-2); border: 1px solid var(--border);
+    }
+    .vs-cell.better { background: var(--accent-soft); border-color: var(--border-strong); }
+    .vs-name { font-weight: 700; font-size: 14px; line-height: 1.3; }
+    .vs-kw { display: block; font-weight: 500; font-size: 12.5px; color: var(--text-3); }
+    .vs-price { font-size: 19px; font-weight: 600; letter-spacing: -0.02em; color: var(--text); font-variant-numeric: tabular-nums; }
+    .vs-price small { display: block; font-size: 11.5px; font-weight: 500; letter-spacing: 0; color: var(--text-3); }
+    .vs-attrs { margin: 0; display: grid; gap: 3px; font-size: 12.5px; }
+    .vs-attrs > div { display: flex; justify-content: space-between; gap: 8px; }
+    .vs-attrs dt { color: var(--text-3); }
+    .vs-attrs dd { margin: 0; text-align: right; color: var(--text-2); }
+    .vs-best { font-weight: 800; color: var(--accent-text); }
+    .vs-price .vs-best { color: var(--accent-text); }
+    .vs-feats { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 12px; color: var(--text-2); }
+    .vs-feats li::before { content: "· "; color: var(--text-3); }
+    .vs-cell .qr { margin-top: auto; align-self: flex-start; }
+    .vs-none { margin: 0; padding: 12px 13px; border-radius: 14px; border: 1px dashed var(--border-strong); font-size: 12.5px; color: var(--text-3); }
+    .vs-note { margin: 0; padding: 0 18px 14px; font-size: 12px; color: var(--text-3); }
+    @media (max-width: 640px) {
+      .vs-table { min-width: 520px; }
+      .vs-table thead th:first-child { width: 64px; }
+    }
+
     /* Diagram card: a picture show_diagram queued, under the reply that explains it */
     .diagram-card {
       position: relative; width: min(100%, 640px); margin: 0; border-radius: 18px; overflow: hidden;
@@ -1176,6 +1224,106 @@ function addQuoteCard(card) {
   row.append(spacer, el);
   append(row);
 }
+// ----- Versus window -----------------------------------------------------------------------
+// Per brand the cheaper and the better set (rows: brands, columns: cheaper / better), built by the server from quote()
+// and the price lists; the best value of each attribute is marked `best` and set in bold. Text only, via textContent.
+const VS_ATTRS = [["db", "Hlučnosť (od)"], ["filtration", "Filtrácia"], ["wifi", "Wi-Fi"]];
+function vsValue(text, best) {
+  if (!best) return document.createTextNode(text);
+  const strong = h("strong", "vs-best", text);
+  strong.appendChild(h("span", "sr-only", " (najlepšie)"));
+  return strong;
+}
+function addVersusCard(card) {
+  if (!card || !Array.isArray(card.rows) || !Array.isArray(card.columns)) return;
+  const el = h("section", "versus-card");
+  el.setAttribute("aria-label", card.title || "Porovnanie");
+  const head = h("header", "qc-head");
+  const title = h("span", "qc-title");
+  const icon = h("span", "qc-icon");
+  icon.innerHTML = ICONS.tag;
+  title.append(icon, card.title || "Porovnanie");
+  head.append(title, h("span", "qc-sub", "ceny s DPH, bez montáže"));
+  // Wider than a phone: the table scrolls sideways inside the card, and the region takes keyboard focus to scroll.
+  const scroll = h("div", "vs-scroll");
+  scroll.tabIndex = 0;
+  scroll.setAttribute("role", "region");
+  scroll.setAttribute("aria-label", "Porovnávacia tabuľka");
+  const table = h("table", "vs-table");
+  table.appendChild(h("caption", "sr-only", `${card.title}: ${card.columns.join(" a ")} možnosť pri každej značke`));
+  const headRow = h("tr");
+  const corner = h("th");
+  corner.scope = "col";
+  corner.appendChild(h("span", "sr-only", "Značka"));
+  headRow.appendChild(corner);
+  for (const label of card.columns) {
+    const th = h("th", null, label);
+    th.scope = "col";
+    headRow.appendChild(th);
+  }
+  const thead = h("thead");
+  thead.appendChild(headRow);
+  const tbody = h("tbody");
+  for (const row of card.rows) {
+    const tr = h("tr");
+    const brand = h("th", null, row.brand || "");
+    brand.scope = "row";
+    if (row.alternative) brand.appendChild(h("span", "vs-alt", "alternatíva"));
+    tr.appendChild(brand);
+    (row.cells || []).forEach((cell, i) => {
+      const td = h("td");
+      if (!cell) {
+        td.appendChild(h("p", "vs-none", `${row.brand} v cenníku nemá lepšiu možnosť v tomto smere.`));
+        tr.appendChild(td);
+        return;
+      }
+      const best = new Set(cell.best || []);
+      const box = h("div", i === 1 ? "vs-cell better" : "vs-cell");
+      const name = h("div", "vs-name", cell.series || "");
+      name.appendChild(h("span", "vs-kw", cell.kw || ""));
+      const price = h("div", "vs-price");
+      price.appendChild(vsValue(cell.price || "", best.has("price")));
+      price.appendChild(h("small", null, `s DPH · ${cell.price_without_vat} bez DPH`));
+      const attrs = h("dl", "vs-attrs");
+      for (const [key, label] of VS_ATTRS) {
+        if (!cell[key]) continue;
+        const line = h("div");
+        const dd = h("dd");
+        dd.appendChild(vsValue(cell[key], best.has(key)));
+        line.append(h("dt", null, label), dd);
+        attrs.appendChild(line);
+      }
+      const feats = h("ul", "vs-feats");
+      for (const f of cell.features || []) feats.appendChild(h("li", null, f));
+      // "Toto chcem": the same message as the price card's button, so the choice continues as if typed.
+      const want = h("button", "qr qr-yes", "Toto chcem");
+      want.type = "button";
+      want.setAttribute("aria-label", `Toto chcem: ${cell.series} ${cell.kw}`);
+      want.addEventListener("click", () => { if (!busy && cell.want_message) sendMessage(cell.want_message); });
+      box.append(name, price, attrs);
+      if (feats.childElementCount) box.appendChild(feats);
+      box.appendChild(want);
+      td.appendChild(box);
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  }
+  table.append(thead, tbody);
+  scroll.appendChild(table);
+  // On a phone the second column is off screen: say so, only while the table is wider than its box.
+  const hint = h("p", "vs-hint", "Posuňte tabuľku do strany →");
+  hint.hidden = true;
+  const showHint = () => { hint.hidden = scroll.scrollWidth <= scroll.clientWidth + 1 || scroll.scrollLeft > 8; };
+  scroll.addEventListener("scroll", showHint, { passive: true });
+  if ("ResizeObserver" in window) new ResizeObserver(showHint).observe(scroll);  // fonts and the entrance settle later
+  else addEventListener("resize", showHint);
+  el.append(head, hint, scroll, h("p", "vs-note", "Tučne: najlepšia hodnota v porovnaní. K cene sa pripočíta recyklačný poplatok; montáž určí projektový manažér po bezplatnej obhliadke."));
+  const wrap = h("div", "row bot card-row");
+  const spacer = h("div", "avatar ghost");
+  spacer.setAttribute("aria-hidden", "true");
+  wrap.append(spacer, el);
+  append(wrap);
+}
 // ----- Diagram card ----------------------------------------------------------------------
 // The image is one of the app's own files (web/static/diagrams/), named by the server; built with textContent.
 function addDiagramCard(d) {
@@ -1545,6 +1693,9 @@ function handleEvent(event, data) {
       break;
     case "quote":
       addQuoteCard(data);
+      break;
+    case "versus":
+      addVersusCard(data);
       break;
     case "diagram":
       addDiagramCard(data);

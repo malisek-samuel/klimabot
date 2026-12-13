@@ -171,6 +171,8 @@ CHEAP = [(t, True) for t in (
     "Čo najlacnejšie.", "Chcem najlacnejšiu.", "Hlavne lacno.", "Nech to nie je drahé.", "Najdôležitejšia je cena.",
     "Cena je pre mňa najdôležitejšia.", "Ide mi hlavne o cenu.", "Najnižšia cena.", "Čo najnižšia cena prosím.",
     "Hľadám niečo lacné.", "Mám obmedzený rozpočet, nech je to čo najlacnejšie.",
+    # the answer to the priorities question (demo, 2026-12-12)
+    "Cena.", "Hlavne cena.", "Tichý chod a cena.", "Cena a Wi-Fi.",
 )] + [(t, False) for t in (
     "Nechcem najlacnejšiu.", "Cena až taká dôležitá nie je.", "Peniaze neriešim.", "Lacné veci nekupujem.",
 )]
@@ -182,6 +184,7 @@ FILTRATION = [(t, True) for t in (
 QUIET = [(t, True) for t in (
     "Hlavne nech je tichá.", "Potrebujem tichú klímu.", "Nech nehučí.", "Aby to v noci nehučalo.", "Dôležitý je tichý chod.",
     "Nízka hlučnosť je pre mňa dôležitá.", "Aby nebola hlučná.", "Koľko má decibelov? Musí byť tichá.",
+    "Hľadám čo najtichšiu klimatizáciu do detskej izby.", "Chcem tú najtichšiu.",  # demo, 2026-12-12
 )]
 WIFI = [(t, True) for t in (
     "Chcem ovládanie z mobilu.", "Musí mať Wi-Fi.", "Aby som ju mohol zapnúť cez aplikáciu.", "Ovládanie cez wifi.",

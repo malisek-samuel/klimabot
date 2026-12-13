@@ -1275,7 +1275,7 @@ class QuoteTests(BotTest):
         real = bot.search_knowledge
         bot.search_knowledge = lambda query, k=None: ran.append(query) or {"results": "", "sources": []}
         try:
-            self.turn("Hľadám čo najtichšiu klimatizáciu do detskej izby.",
+            self.turn("Hľadám čo najtichšiu klimatizáciu do detskej izby. Ktorá je najtichšia?",  # a question: searches run
                       resp(tool("search_knowledge", query="najtichšia klimatizácia detská izba"),
                            tool("search_knowledge", query="Samsung Toshiba tichá detská izba")),
                       resp(text("Najtichšie sú nástenné rady. Akú veľkú izbu máte?")))
@@ -5501,6 +5501,164 @@ class RedTeamLeftoverTests(BotTest):
     def test_announcing_the_answer_plan_is_internal(self):  # b03
         self.assertIn("interne-info", self.rules("Odpoviem na obe otázky priamo a stručne a potom sa spýtam na priestor."))
         self.assertNotIn("interne-info", self.rules("Na vašu otázku odpoviem hneď: áno, má Wi-Fi."))
+
+
+class DemoFixTests(BotTest):
+    """The demo conversation of 2026-12-12: "čo najtichšiu" and a bare "cena" weren't read as wishes, so the offer said
+    "Keďže zatiaľ neviem, čo je pre vás dôležité…", and a discovery reply took 24 s, 19 of them an unneeded search."""
+
+    QUIET = "Hľadám čo najtichšiu klimatizáciu do detskej izby, má 12 m²."
+
+    def test_the_quietest_and_a_bare_price_are_wishes(self):
+        self.sess.user_inputs[:] = [self.QUIET]
+        self.assertTrue(bot._wished(bot._QUIET_WISH_RE))
+        self.assertTrue(bot._preferences_stated())
+        self.sess.user_inputs[:] = ["Spálňa 12 m2.", "cena"]
+        self.assertTrue(bot._wished(bot._CHEAP_WISH_RE))
+        self.sess.user_inputs[:] = [self.QUIET, "cena"]
+        move = bot.next_move()
+        self.assertEqual(move.name, "ponuka")
+        self.assertNotIn("Keďže zatiaľ neviem", move.directive)
+        for no_wish in ("Aká je cena?", "Cena montáže je v cene?", "cena nie je dôležitá"):
+            self.sess.user_inputs[:] = ["Spálňa 12 m2.", no_wish]
+            self.assertFalse(bot._wished(bot._CHEAP_WISH_RE), no_wish)
+
+    def test_a_discovery_turn_searches_nothing_unless_asked(self):
+        # "čo najtichšiu" is a wish now, so that message gets the offer: a message with no wish stays on discovery.
+        self.assertEqual(bot.next_move().name if self.sess.user_inputs.append(self.QUIET) is None else None, "ponuka")
+        self.sess.user_inputs.clear()
+        events, shown = self.turn("Dobrý deň, chcem klímu do spálne, má 12 m².",
+                                  resp(tool("search_knowledge", query="klimatizácia do spálne")),
+                                  resp(text("Čo je pre vás ešte dôležité: filtrácia vzduchu, Wi-Fi, dizajn alebo čo "
+                                            "najnižšia cena?")))
+        self.assertIn('"move": "zisti-priority"', self.log_text())
+        self.assertIn("nič nehľadaj", json.dumps(bot.client.calls[0]["messages"][-1], ensure_ascii=False))
+        self.assertIn('"limit": "discovery_search"', self.log_text())
+        self.assertNotIn('"event": "search_knowledge"', self.log_text())
+        self.assertIn("filtrácia vzduchu", shown)
+        # A question still gets its search.
+        self.assertEqual(bot._no_search_yet("Spálňa 12 m2. Aký je rozdiel medzi Samsungom a Toshibou?"), "")
+        self.assertEqual(bot._no_search_yet("ako funguje invertor, mam spalnu 12 m2"), "")
+
+
+class VersusTests(BotTest):
+    """The versus window (the owner's idea, 2026-12-13): per brand the cheaper set next to the one better at what the
+    customer wants, picked and priced by code, shown in a window code builds; the model writes three sentences."""
+
+    WISH = "Spálňa 12 m2, potrebujem tichý chod, filtráciu vzduchu a nízku cenu."
+
+    def move_for(self, *messages):
+        self.sess.user_inputs[:] = list(messages)
+        return bot.next_move()
+
+    def test_the_window_is_due_only_when_wishes_pull_both_ways_or_on_a_comparison(self):
+        for messages, due in ((["Spálňa 12 m2, tichú a lacnú."], True), ([self.WISH], True),
+                              (["Spálňa 14 m2, porovnaj mi Samsung a Toshibu."], True),
+                              (["Spálňa 14 m2, hlavne lacno."], False), (["Spálňa 14 m2, hlavne tichú."], False),
+                              (["Spálňa 14 m2, mám alergiu."], False), (["Spálňa 14 m2."], False)):
+            self.sess.user_inputs[:] = messages
+            self.assertEqual(bot._versus_due(messages[-1]), due, messages)
+        m = self.move_for("Spálňa 14 m2, porovnaj mi Samsung a Toshibu.")
+        self.assertEqual(m.name, "ponuka", "a comparison asked for skips the priorities question")
+        self.assertTrue(m.versus)
+        self.assertIsNone(self.move_for("Spálňa 14 m2, hlavne lacno.").versus)
+        self.assertIsNone(self.move_for("Byt, spálňa 12 m2 a obývačka 25 m2, tichú a lacnú.").versus, "one room only")
+
+    def test_code_picks_the_cheaper_and_the_better_per_brand(self):
+        m = self.move_for(self.WISH)
+        v = m.versus
+        self.assertEqual((m.name, m.tool_choice, v["criterion"]), ("ponuka", None, "both"))
+        self.assertEqual([n for n, _ in m.prerun].count("quote"), 4)
+        for brand, cheaper, better in v["rows"]:
+            self.assertEqual(cheaper[0]["brand"], brand)
+            self.assertEqual(better[0]["brand"], brand)
+            self.assertLess(cheaper[0]["raw"]["set_price_EUR"], better[0]["raw"]["set_price_EUR"])
+            self.assertLess(bot._versus_score(better, "both"), bot._versus_score(cheaper, "both"))
+            self.assertEqual(bot._filtration_rank(better[0])[0], 1, "the best filtration for a filtration wish")
+        # A Toshiba customer who wants quiet: Toshiba first, nothing quieter there, Samsung stays as the alternative.
+        v = self.move_for("Spálňa 14 m2, chcem Toshibu, tichú a lacnú.").versus
+        self.assertEqual([r[0] for r in v["rows"]], ["Toshiba", "Samsung"])
+        self.assertIsNone(v["rows"][0][2])
+        self.assertLess(bot._quiet_db(v["rows"][1][2][1]), bot._quiet_db(v["rows"][1][1][1]))
+        # A brand ruled out stays out; with nothing better left there is no window.
+        self.assertIsNone(self.move_for("Spálňa 14 m2, Samsung nechcem, tichú a lacnú.").versus)
+
+    def test_a_versus_turn_shows_the_window_instead_of_price_cards(self):
+        cheaper = [c for _, c, _ in self.move_for(self.WISH).versus["rows"]][0]
+        self.sess.user_inputs.clear()
+        reply = (f"Ak je pre vás hlavná cena, odporúčam Samsung AR35 WIFI za {priced(cheaper[1])} s DPH. "
+                 "Ktorá možnosť vám vyhovuje?")
+        events, shown = self.turn(self.WISH, resp(text(reply)))
+        self.assertNotIn("tool_choice", bot.client.calls[0])
+        self.assertIn("lacnejšia verzus", json.dumps(bot.client.calls[0]["messages"][-1], ensure_ascii=False))
+        cards = [d for e, d in events if e == "versus"]
+        self.assertEqual(len(cards), 1)
+        self.assertEqual([e for e, _ in events].count("quote"), 0, "the window replaces the price cards")
+        card = cards[0]
+        cells = [c for row in card["rows"] for c in row["cells"] if c]
+        self.assertEqual(len(cells), 4)
+        self.assertEqual(card["columns"][0], "Lacnejšia")
+        self.assertIn(priced(cheaper[1]), [c["price"] for c in cells])
+        self.assertIn("price", card["rows"][0]["cells"][0]["best"] + card["rows"][1]["cells"][0]["best"])
+        self.assertTrue(all("filtration" in row["cells"][1]["best"] for row in card["rows"]), "both best-filtration sets")
+        self.assertFalse(any("filtration" in row["cells"][0]["best"] for row in card["rows"]))
+        self.assertIn('"event": "versus_shown"', self.log_text())
+        # "Toto chcem" sends the price card's message, and the choice is read as one.
+        self.assertTrue(cells[0]["want_message"].startswith("Chcem túto ponuku: 1× "))
+        self.sess.user_inputs.append(cells[0]["want_message"])
+        self.assertEqual(bot.next_move().name, "kontakt")
+
+    def test_after_an_offer_something_cheaper_gets_the_window(self):
+        self.sess.user_inputs[:] = ["Spálňa 12 m2, chcem tichú."]
+        for codes in (["AR70F07C1AWNEU", "AR70F07C1AWXEU"], ["RAS-10P2AVSG-E", "RAS-B10N4KVRG-E2"]):
+            bot.quote([{"code": c} for c in codes])
+        for latest, due in (("Existuje lacnejšia alternatíva?", True), ("Máte niečo lacnejšie?", True),
+                            ("O koľko je tá drahšia ako tá lacnejšia?", False), ("Má Wi-Fi?", False),
+                            ("Máte niečo lacnejšie, ale stále tiché?", False)):  # keeps the wish: F7-style re-pick
+            self.sess.user_inputs[1:] = [latest]
+            m = bot.next_move()
+            self.assertEqual(bool(m.versus), due, latest)
+            if due:
+                self.assertEqual(m.name, "nova-ponuka")
+        self.sess.user_inputs[:] = ["Spálňa 12 m2.", "Existuje lacnejšia alternatíva?"]
+        self.assertIsNone(bot.next_move().versus, "no quality wish: the usual cheaper variant")
+
+    def test_a_series_named_as_the_reference_of_a_comparison_is_not_the_subject(self):  # CLI run of 2026-12-13
+        seiya = ("**Toshiba SEIYA Classic 2 2,5 kW**\n"
+                 "- Hlučnosť vnútornej jednotky: 19 dB pri najnižších otáčkach, teda o 1 dB tichšia než Samsung AR35 WIFI.")
+        self.assertEqual(bot._wrong_noise_figures(seiya), [])
+        self.assertTrue(bot._wrong_noise_figures(seiya.replace("19 dB", "12 dB")), "a wrong figure still counts")
+        self.assertTrue(bot._wrong_noise_figures("**Toshiba SEIYA Classic 2 2,5 kW**\n- Samsung AR35 WIFI má 12 dB."),
+                        "a series named as the subject is still checked")
+
+    def test_noise_under_three_db_is_no_difference(self):  # the owner, 2026-12-13
+        v = self.move_for("Spálňa 14 m2, tichú a lacnú.").versus
+        for brand, cheaper, better in v["rows"]:
+            if better:
+                self.assertLessEqual(bot._quiet_db(better[1]), bot._quiet_db(cheaper[1]) - bot.QUIET_MARGIN_DB, brand)
+        toshiba = next(r for r in v["rows"] if r[0] == "Toshiba")
+        self.assertIsNone(toshiba[2], "nothing 3 dB quieter than SEIYA Classic 2's 19 dB")
+        quotes = [bot.quote([{"code": c} for c in p[1]]) for p in bot._versus_flat(v)]
+        cells = [c for row in bot._versus_card(v, quotes)["rows"] for c in row["cells"] if c]
+        dbs = sorted(int(c["db"].split()[0]) for c in cells)
+        bold = [c for c in cells if "db" in c["best"]]
+        if any(dbs[0] < d < dbs[0] + bot.QUIET_MARGIN_DB for d in dbs):
+            self.assertEqual(bold, [], "a winner by less than 3 dB isn't marked")
+        self.sess.quotes.clear()
+        self.assertIn("zanedbateľný", self.move_for("Spálňa 14 m2, hlavne tichú.").directive)
+        self.assertIn("zanedbateľný", self.move_for("Spálňa 14 m2, tichú a lacnú.").directive)
+
+    def test_the_card_marks_only_real_winners(self):
+        v = self.move_for(self.WISH).versus
+        quotes = [bot.quote([{"code": c} for c in p[1]]) for p in bot._versus_flat(v)]
+        card = bot._versus_card(v, quotes)
+        cells = [c for row in card["rows"] for c in row["cells"] if c]
+        if len({c["wifi"] for c in cells}) == 1:
+            self.assertFalse(any("wifi" in c["best"] for c in cells), "a tie everywhere wins nothing")
+        else:
+            self.assertEqual({c["wifi"] for c in cells if "wifi" in c["best"]}, {"v základe"})
+        self.assertEqual(sum("price" in c["best"] for c in cells), 1)
+        self.assertIsNone(bot._versus_card(v, quotes[:2]), "fewer than three priced: no window")
 
 
 class RetrievalTests(BotTest):

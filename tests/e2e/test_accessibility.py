@@ -11,7 +11,7 @@ import axe_playwright_python
 import pytest
 from playwright.sync_api import expect
 
-from test_chat import PHONE, ask_for_the_ln_ph_diagram, choose_and_consent, make_offer
+from test_chat import PHONE, ask_for_the_ln_ph_diagram, choose_and_consent, make_offer, make_versus
 
 AXE_SOURCE = (Path(axe_playwright_python.__file__).parent / "axe.min.js").read_text(encoding="utf-8")
 STANDARDS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]
@@ -53,6 +53,24 @@ def test_the_dark_theme_is_accessible(chat, model):
     chat.send("Beriem ten Samsung.")
     expect(chat.consent).to_be_visible()  # the consent buttons, the page's other filled buttons
     assert_accessible(chat.page, "dark theme")
+
+
+@pytest.mark.browser_context_args(**STILL)
+def test_the_versus_window_is_accessible(chat, model):
+    make_versus(chat, model)
+    assert_accessible(chat.page, "versus window")
+
+
+@pytest.mark.browser_context_args(color_scheme="dark", **STILL)
+def test_the_versus_window_is_accessible_in_the_dark_theme(chat, model):
+    make_versus(chat, model)
+    assert_accessible(chat.page, "versus window, dark theme")
+
+
+@pytest.mark.browser_context_args(**PHONE, **STILL)
+def test_the_versus_window_is_accessible_on_a_phone(chat, model):
+    make_versus(chat, model)
+    assert_accessible(chat.page, "versus window, phone")
 
 
 @pytest.mark.browser_context_args(**STILL)

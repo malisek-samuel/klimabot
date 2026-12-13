@@ -1748,7 +1748,12 @@ _CHEAP_WISH_RE = re.compile(
     r"\bnajniz\w*\s+cen\w*|"
     # "Hľadám čo najlepšiu cenu" got HAORI and DAISEIKAI, "Len cena" a second question about priorities (QA 2026-11-03)
     r"\bnajleps\w*\s+(?:cen|ponuk)\w*|\b(?:len|iba|jedine|hlavne|predovsetkym)\s+(?:o\s+)?cen\w*|"
-    r"\bcena\s+je\s+pre\s+(?:mna|nas)\s+(?:hlavn|najdolezit|rozhodujuc)\w*|\brozhoduje\s+(?:len\s+|iba\s+)?cena\b",
+    r"\bcena\s+je\s+pre\s+(?:mna|nas)\s+(?:hlavn|najdolezit|rozhodujuc)\w*|\brozhoduje\s+(?:len\s+|iba\s+)?cena\b|"
+    # "cena" alone, or in a list of the priorities the bot offered, as the whole answer to its priorities question: the
+    # demo customer of 2026-12-12 answered "cena" and was told "Keďže zatiaľ neviem, čo je pre vás dôležité…".
+    r"(?m:^\W*(?:(?:dobry\s+den|ahoj)\W+)?(?:(?:hlavne|len|iba|najma)\s+)?(?:(?:ticho|tichy\s+chod|wi-?\s?fi|filtracia(?:\s+vzduchu)?"
+    r"|dizajn)\W+(?:a\s+)?)*cen[au](?:\W+(?:a\s+)?(?:ticho|tichy\s+chod|wi-?\s?fi|filtracia(?:\s+vzduchu)?|dizajn))*"
+    r"(?:\W+(?:dakujem|vdaka|prosim))?\W*$)",
     re.IGNORECASE)
 _BRAND_RES = {"Samsung": re.compile(r"\bsamsung", re.IGNORECASE), "Toshiba": re.compile(r"\btoshib", re.IGNORECASE)}
 _ANY_BRAND_RE = re.compile(
@@ -3663,7 +3668,7 @@ def _iter_message_text_and_tool_results():
 
 # What matters to the customer, asked before the first offer (the owner's wish, 2026-10-19: a customer asked
 # why the bot quoted a premium series without asking about features first).
-_PREFERENCE_RE = re.compile(r"\btich\w*|\bhluc\w*|\bdb\b|dizajn|design|farb\w*|\bciern\w*|\bbiel\w*|\bdrev\w*|"
+_PREFERENCE_RE = re.compile(r"\b(?:naj)?tich\w*|\bhluc\w*|\bdb\b|dizajn|design|farb\w*|\bciern\w*|\bbiel\w*|\bdrev\w*|"
                             r"textil|je\s+mi\s+(?:to\s+)?jedno|nezalezi\s+mi|\bfunkci\w*|"
                             # "chcem mať tú najlepšiu" (live demo 2026-10-21: one more question instead of the offer)
                             r"\bnajleps\w*|\bpremiov\w*|\bspickov\w*|\bkvalitn\w*", re.IGNORECASE)
@@ -6477,6 +6482,10 @@ def _series_energy_classes(key, mode=None):
                      for c in re.findall(r"A\+{0,3}|[B-G]", str(section.get(f, ""))))
 
 
+_COMPARED_TO_RE = re.compile(r"\b(?:než|nez|oproti|v\s+porovnaní\s+s|v\s+porovnani\s+s|than|compared\s+(?:to|with))\b[^.;:\n]*",
+                             re.IGNORECASE)
+
+
 def _series_fragments(text):
     """(series key or None, line, fragment): what each part of a reply speaks about. A line naming one series is
     about it; a heading names the series for the list under it, and a list line naming another series speaks
@@ -6497,7 +6506,11 @@ def _series_fragments(text):
                 yield own or (header[i] if i < len(header) else None), line, cell
             continue
         header = None
-        named = [k for k, rx in _SERIES_RES.items() if rx.search(line)]
+        # The series after "než / ako / oproti" is the comparison's reference, not what the line speaks about:
+        # "- Hlučnosť: 19 dB, teda o 1 dB tichšia než Samsung AR35 WIFI" under the SEIYA Classic 2 heading was checked
+        # against AR35's figures and regenerated three times (CLI, 2026-12-13).
+        subject = _COMPARED_TO_RE.sub(" ", line)
+        named = [k for k, rx in _SERIES_RES.items() if rx.search(subject)]
         series = named[0] if len(named) == 1 else (None if named else current)
         if not _LIST_LINE_RE.match(line) and stripped:
             current = series
@@ -9499,7 +9512,8 @@ _ONE_ROOM_RE = re.compile(
     r"\b(?:jedn\w*|one)\s+(?:izb|miestnost|spaln|obyvac|room|bedroom)\w*|\bnecham\s+tak\b", re.IGNORECASE)
 _COLOUR_WISH_RE = re.compile(r"\bciern\w*|\bblack\b|\bdrev\w*|\bwood\w*|\bfarb\w*|dizajn|design", re.IGNORECASE)
 # "nech nehučí", "aby to v noci nehučalo" (robustness suite, 2026-11-09)
-_QUIET_WISH_RE = re.compile(r"\btich\w*|\bhluc\w*|\bnehuc\w*|\bdb\b|\bquiet\w*|\bsilent\b", re.IGNORECASE)
+# "Hľadám čo najtichšiu klimatizáciu" (demo, 2026-12-12) wasn't read: "naj-" stands before "tich".
+_QUIET_WISH_RE = re.compile(r"\b(?:naj)?tich\w*|\bhluc\w*|\bnehuc\w*|\bdb\b|\bquiet\w*|\bsilent\b", re.IGNORECASE)
 # Looks, which code doesn't pick for. A quiet wish gets the cheapest set per brand with its dB (the owner, 2026-11-08):
 # "tichá" left the pick to the model in 6 of the 22 offer turns code didn't price, 33 s against 15 s at the median (A/B
 # of 2026-11-07).
@@ -9511,6 +9525,14 @@ _DESIGN_FIRST_RE = re.compile(r"\b(?:skor|hlavne|najma|radsej|ide\s+(?:mi|nam)\s
 
 
 _SET_QUIET_DB = {}  # set codes → the indoor unit's dB at its lowest speed, filled on first use
+
+
+# A noise difference under 3 dB counts as none (the owner, 2026-12-13): about the smallest change most people notice, and
+# the price lists don't say how each brand measured its lowest speed. Code doesn't pick, mark or call a set quieter for
+# less: the CLI run of that day wrote "o 1 dB tichšia" and the versus window took 16 dB against 20 dB as the better set.
+QUIET_MARGIN_DB = 3
+_SAME_NOISE_NOTE = (" Rozdiel hlučnosti menší ako 3 dB je zanedbateľný: vtedy nepíš, že je niektorá tichšia, ale že sú "
+                    "približne rovnako tiché.")
 
 
 def _quiet_db(codes):
@@ -9562,13 +9584,10 @@ def _quoted_sets():
     return found
 
 
-def _suggested_sets(after_offer=False, quiet=False, cheaper_than=None):
-    """Two (record, codes) sets for the first offer: one per brand (two series when the customer named one
-    brand), the smallest size that covers the m², white, cheapest first — tier-1 filtration for "the best" or an
-    allergy, Wi-Fi as standard when wished. None when code can't read the request well enough. `after_offer`: the
-    picks for a wish said after an offer (_repick_after_offer). `quiet`: the quietest sets quieter than every set
-    quoted so far, of any brand not ruled out when the wanted one has none quieter (F3 of the QA of 2026-11-09).
-    `cheaper_than` ({brand: catalog price}): sets cheaper than those, with the best filtration that is (F7)."""
+def _pick_blocked(after_offer=False, versus=False):
+    """Code doesn't pick single-room wall sets for this request: a quote already made (before an offer only), a place
+    the PM handles, a multi-split or several rooms, a taste or indoor-type wish, a series code can't read (`versus`: any
+    series named — the customer chose it)."""
     sess = S()
     text = _all_user_text()
     folded = fold_diacritics(text)
@@ -9581,12 +9600,24 @@ def _suggested_sets(after_offer=False, quiet=False, cheaper_than=None):
     # A salon or a practice: quote refuses residential sets, so picking them contradicted the note beside them and the
     # first offer had no price (live 2026-11-02, d07). A server room too: code quoted two residential sets, quote refused
     # both, and d04 lost 4–7 calls recovering, once hitting the conversation cap (API A/B of 2026-11-08).
-    if ((sess.quotes and not after_offer) or _industrial_case() or _support_case() or _wished(_OWN_INSTALL_RE)
-            or any(rx.search(place_text) for rx in _EXPLICIT_COMMERCIAL_RES.values()) or _SERVER_ROOM_RE.search(place_text)
-            or (_SERIES_NAMED_RE.search(text) and not _named_series(text)) or _MULTI_TEXT_RE.search(text) or taste
-            or _wished(_INDOOR_TYPE_WISH_RE)
-            or (not one_room and (_ROOMS_COUNT_RE.search(folded) or _FLAT_ROOMS_RE.search(folded)))):
+    return bool((sess.quotes and not after_offer) or _industrial_case() or _support_case() or _wished(_OWN_INSTALL_RE)
+                or any(rx.search(place_text) for rx in _EXPLICIT_COMMERCIAL_RES.values()) or _SERVER_ROOM_RE.search(place_text)
+                or (_SERIES_NAMED_RE.search(text) and (versus or not _named_series(text))) or _MULTI_TEXT_RE.search(text)
+                or taste or _wished(_INDOOR_TYPE_WISH_RE)
+                or (not one_room and (_ROOMS_COUNT_RE.search(folded) or _FLAT_ROOMS_RE.search(folded))))
+
+
+def _suggested_sets(after_offer=False, quiet=False, cheaper_than=None):
+    """Two (record, codes) sets for the first offer: one per brand (two series when the customer named one
+    brand), the smallest size that covers the m², white, cheapest first — tier-1 filtration for "the best" or an
+    allergy, Wi-Fi as standard when wished. None when code can't read the request well enough. `after_offer`: the
+    picks for a wish said after an offer (_repick_after_offer). `quiet`: the quietest sets quieter than every set
+    quoted so far, of any brand not ruled out when the wanted one has none quieter (F3 of the QA of 2026-11-09).
+    `cheaper_than` ({brand: catalog price}): sets cheaper than those, with the best filtration that is (F7)."""
+    text = _all_user_text()
+    if _pick_blocked(after_offer):
         return None
+    rooms = _customer_rooms()[0]
     m2 = rooms or _customer_m2()
     if not m2 or len(set(m2)) > 1:
         return None
@@ -9634,7 +9665,7 @@ def _suggested_sets(after_offer=False, quiet=False, cheaper_than=None):
                 continue
         elif premium and not (rank and rank[0] == 1):
             continue
-        if quiet and (db is None or (quietest_quoted is not None and db >= quietest_quoted)):
+        if quiet and (db is None or (quietest_quoted is not None and db > quietest_quoted - QUIET_MARGIN_DB)):
             continue
         # quiet: the quietest first; cheaper: the best filtration first; else the cheapest
         order = (db, price) if quiet else (rank[0], price) if cheaper_than is not None else (price, kw)
@@ -9727,6 +9758,181 @@ def _picks_prerun(picks):
         calls += [("quote", {"items": [{"code": c, "qty": 1} for c in codes]}),
                   ("lookup_product", {"model_code": _series_query(rec)})]
     return calls
+
+
+# --- Versus: the cheaper and the better set of each brand ---
+# The owner's idea (2026-12-13): a customer whose wishes pull both ways — a low price and quiet or filtration — sees, per
+# brand, the cheapest set for the room next to the set that is better at what they asked for, in a window code builds.
+# The demo customer of 2026-12-12 asked for "tichý chod, filtráciu a nízku cenu", got the two best-filtration sets and
+# had to ask "existuje lacnejšia alternatíva?". Shown only then, or on a comparison asked for (the owner: four options
+# for everyone is too many); "better" follows the customer's wish (the owner).
+_VERSUS_ASK_RE = re.compile(r"\bversus\b|\bvs\b|\bporovna\w*|\bporovnan\w*|\bvedla\s+seba\b|\boproti\s+sebe\b", re.IGNORECASE)
+_VERSUS_AFTER_OFFER_RE = re.compile(r"\bversus\b|\bvs\b|\blacnejs\w*\s+(?:a|aj|alebo|vs\.?)\s+(?:t\w+\s+)?leps\w*", re.IGNORECASE)
+# Something cheaper asked for after an offer ("existuje lacnejšia alternatíva?", "niečo lacnejšie"), not a comparison of
+# the offers shown ("o koľko je tá drahšia ako tá lacnejšia?", _QUOTED_COMPARE_RE).
+_CHEAPER_ASK_RE = re.compile(r"\blacnejs\w*\s+(?:alternativ|variant|model|rad|moznost|set|klim|verzi)\w*|"
+                             r"\b(?:nieco|este|aj|radsej|nejak\w*)\s+lacnejs\w*|"
+                             r"\b(?:existuje|mate|da\s+sa|nebolo\s+by)\b[^?.]{0,25}\blacnejs\w*|\bcheaper\s+(?:option|alternative|one)\b",
+                             re.IGNORECASE)
+_VERSUS_COLUMNS = {"quiet": "Tichšia", "filtration": "S lepšou filtráciou", "both": "Tichšia, s lepšou filtráciou",
+                   "best": "S lepšou výbavou"}
+
+
+def _versus_criterion():
+    """What "better" means for this customer: their wish (quiet, filtration, both), else the owner's "best"."""
+    quiet, filtration = _wished(_QUIET_WISH_RE), _wished(_ALLERGY_RE)
+    return "both" if quiet and filtration else "quiet" if quiet else "filtration" if filtration else "best"
+
+
+def _versus_due(latest, after_offer=False):
+    """The versus window instead of two options: a price wish next to a quiet or filtration wish, or a comparison asked
+    for; after an offer, something cheaper asked for while such a wish stands, or "versus" said."""
+    folded = fold_diacritics(latest)
+    quality = _wished(_QUIET_WISH_RE) or _wished(_ALLERGY_RE)
+    if after_offer:
+        # "…lacnejšie, ale stále s dobrou filtráciou" keeps the quality: F7's cheaper sets with the best filtration that
+        # is cheaper answer it (_repick_after_offer), not the cheapest set with a basic filter.
+        keeps_quality = _wished(_QUIET_WISH_RE, latest) or _wished(_ALLERGY_RE, latest)
+        return bool(_VERSUS_AFTER_OFFER_RE.search(folded)
+                    or (quality and not keeps_quality and not _QUOTED_COMPARE_RE.search(folded)
+                        and (_wished(_CHEAP_WISH_RE, latest) or _CHEAPER_ASK_RE.search(folded))))
+    return bool(_VERSUS_ASK_RE.search(folded) or (quality and _wished(_CHEAP_WISH_RE)))
+
+
+def _versus_score(pick, criterion):
+    """Lower is better on the criterion: filtration tier, the indoor unit's dB at its lowest speed, the features."""
+    rec, codes = pick
+    rank = (_filtration_rank(rec) or (9,))[0]
+    db = _quiet_db(codes)
+    db = 99 if db is None else db
+    features = -sum(1 for f in _series_features(rec) if not _FEATURE_ABSENT_RE.search(f))
+    return {"quiet": (db,), "filtration": (rank,), "both": (rank, db), "best": (rank, features)}[criterion]
+
+
+def _versus_better(pick, cheaper, criterion):
+    """`pick` is better than `cheaper` on the criterion; on noise by QUIET_MARGIN_DB or more."""
+    score, base = _versus_score(pick, criterion), _versus_score(cheaper, criterion)
+    if criterion == "quiet":
+        return score[0] <= base[0] - QUIET_MARGIN_DB
+    if criterion == "both":  # a better filter tier, or the same tier and clearly quieter
+        return score[0] < base[0] or (score[0] == base[0] and score[1] <= base[1] - QUIET_MARGIN_DB)
+    return score < base
+
+
+def _versus_picks(after_offer=False):
+    """{"criterion", "rows": [(brand, cheaper pick, better pick or None)]} — per brand the cheapest white wall set that
+    covers the room, and the cheapest one strictly better on the criterion (another series). A brand the customer named
+    comes first, the other stays as an alternative (the owner); a brand they ruled out stays out. None when code can't
+    read the request, or no brand has anything better."""
+    if _pick_blocked(after_offer, versus=True):
+        return None
+    rooms = _customer_rooms()[0]
+    m2 = rooms or _customer_m2()
+    if not m2 or len(set(m2)) > 1:
+        return None
+    min_kw = _offer_min_kw(m2[0])
+    wifi = _wished(_WIFI_WANTED_FOLDED_RE)
+    wanted = _wished_features()
+    excluded = _excluded_brands()
+    by_brand = {}
+    for codes, rec in _SETS.items():
+        if (not _white_wall_set(rec) or rec["raw"]["cooling_kW"] < min_kw or (wifi and not _has_wifi(rec))
+                or rec["brand"] in excluded or (wanted and not _has_features(rec, wanted))):
+            continue
+        by_brand.setdefault(rec["brand"], []).append((rec, sorted(codes)))
+    criterion = _versus_criterion()
+    named = _customer_brands(_all_user_text())
+
+    def cost(pick):
+        return (pick[0]["raw"]["set_price_EUR"], pick[0]["raw"]["cooling_kW"])
+    rows = []
+    for brand in sorted(by_brand, key=lambda b: (b not in named, b)):
+        sets = by_brand[brand]
+        cheaper = min(sets, key=cost)
+        better = [p for p in sets if _versus_better(p, cheaper, criterion)
+                  and _series_key(p[0]) != _series_key(cheaper[0])]
+        rows.append((brand, cheaper, min(better, key=lambda p: (_versus_score(p, criterion), cost(p))) if better else None))
+    if not any(better for _, _, better in rows):
+        return None
+    return {"criterion": criterion, "rows": rows, "named": named}
+
+
+def _versus_flat(versus):
+    return [p for _, cheaper, better in versus["rows"] for p in (cheaper, better) if p]
+
+
+def _versus_text(versus, after_offer=False):
+    """The directive's part for the versus window: what code picked and what the reply may say."""
+    column = _VERSUS_COLUMNS[versus["criterion"]].lower()
+    rows = []
+    for brand, cheaper, better in versus["rows"]:
+        name = lambda p: f"{_describe(p[0], as_set=True)} {p[1]}"  # noqa: E731
+        rows.append(f"{brand}: lacnejšia {name(cheaper)}; " + (f"{column} {name(better)}" if better else
+                    f"{column} v cenníku nie je (pri tejto značke je lacnejšia aj najlepšia v tom, na čom zákazníkovi záleží)"))
+    intro = ("Zákazník po ponuke chce lacnejšiu možnosť, hoci mu záleží aj na kvalite" if after_offer else
+             "Zákazník chce nízku cenu aj kvalitu, alebo chce možnosti porovnať")
+    return (f" {intro}: server pripravil porovnanie „lacnejšia verzus {column}“ pri každej značke — " + "; ".join(rows)
+            + ". Server ich nacenil (`quote`) a zistil funkcie radov (`lookup_product`), výsledky sú v bloku VÝSLEDKY "
+            "SERVERA nižšie, a pod tvojou odpoveďou ich ukáže v porovnávacom okne (cena s DPH, hlučnosť, filtrácia, Wi-Fi). "
+            "Odpoveď napíš v najviac troch vetách: v čom sa lacnejšia a lepšia možnosť líšia (keď spomenieš hlučnosť, "
+            f"uveď dB z výsledkov;{_SAME_NOISE_NOTE.rstrip('.')}), jednu možnosť odporuč podľa želaní zákazníka s jej cenou s DPH presne podľa `quote`, "
+            "a jednou otázkou sa opýtaj, ktorá mu vyhovuje. Ostatné ceny ani tabuľku nepíš — sú v okne. Tie isté nástroje "
+            "znova nevolaj.")
+
+
+_VERSUS_FEATURE_SKIP_RE = re.compile(r"wi-?fi|filter|filtr|ovládač\s+v\s+balení|najlacnejš", re.IGNORECASE)
+
+
+def _versus_card(versus, quotes):
+    """The versus window's data: every figure from the turn's `quote` results and the price lists, formatted by code.
+    The best value of each attribute across the window is marked (`best`), so the page sets it in bold. None when fewer
+    than three of the picks were priced."""
+    by_codes = {frozenset(c for line in q["lines"] for c in line["codes"]): q for q in quotes}
+    rows, cells = [], []
+    for brand, cheaper, better in versus["rows"]:
+        row = {"brand": brand, "alternative": bool(versus["named"]) and brand not in versus["named"], "cells": []}
+        for pick in (cheaper, better):
+            q = by_codes.get(frozenset(pick[1])) if pick else None
+            if not q:
+                row["cells"].append(None)
+                continue
+            rec, codes = pick
+            rank = (_filtration_rank(rec) or (None,))[0]
+            db = _quiet_db(codes)
+            cell = {"series": _describe(rec, as_set=True).split(" – ")[0],
+                    "kw": f"{rec['raw']['cooling_kW']:g} kW".replace(".", ","),
+                    "price": _eur(q["total_with_DPH_23pct_eur"]), "price_without_vat": _eur(q["total_eur"]),
+                    "db": f"{db} dB" if db is not None else None,
+                    "filtration": _TIER_WORDS[rank].capitalize() if rank else None,
+                    "wifi": "v základe" if _has_wifi(rec) else "voliteľný modul",
+                    "features": [f for f in _series_features(rec)
+                                 if not _FEATURE_ABSENT_RE.search(f) and not _VERSUS_FEATURE_SKIP_RE.search(f)][:3],
+                    "want_message": ("Chcem túto ponuku: " + ", ".join(f"{line['qty']}× {line['description']}"
+                                                                       for line in q["lines"])
+                                     + f" — {_eur(q['total_with_DPH_23pct_eur'])} s DPH."),
+                    "_sort": {"price": q["total_with_DPH_23pct_eur"], "db": db, "filtration": rank,
+                              "wifi": 0 if _has_wifi(rec) else 1}}
+            row["cells"].append(cell)
+            cells.append(cell)
+        rows.append(row)
+    if len(cells) < 3:
+        return None
+    for key in ("price", "db", "filtration", "wifi"):
+        values = [c["_sort"][key] for c in cells if c["_sort"][key] is not None]
+        if len(set(values)) < 2:  # a tie everywhere wins nothing
+            continue
+        low = min(values)
+        # The quietest is bold only when every other figure is QUIET_MARGIN_DB louder: 19 against 20 dB is no winner.
+        if key == "db" and any(low < v < low + QUIET_MARGIN_DB for v in values):
+            continue
+        for c in cells:
+            if c["_sort"][key] == low:
+                c.setdefault("best", []).append(key)
+    for c in cells:
+        del c["_sort"]
+        c.setdefault("best", [])
+    return {"title": "Lacnejšia verzus lepšia", "columns": ["Lacnejšia", _VERSUS_COLUMNS[versus["criterion"]]],
+            "criterion": versus["criterion"], "rows": rows}
 
 
 def _room_sets_prerun(room_sets):
@@ -9891,7 +10097,7 @@ _LEAVING_RE = re.compile(r"\bidem\s+inde\b|\bzabudnite\b(?!\s+na\s+(?!to\b))|\bz
 # turn's first call must call a tool (tool_choice any) instead of asking a question the gate then regenerates.
 # tool_choice: None or "any" (the turn's first call). prerun: the tool calls code makes before the first call when it
 # picked the offer itself — ((name, input), …), see run_user_turn_streaming.
-Move = namedtuple("Move", "name directive tool_choice prerun", defaults=((),))
+Move = namedtuple("Move", "name directive tool_choice prerun versus", defaults=((), None))
 
 # The customer answered which rooms (folded text): "obe izby, každá má 20 m2", "len obývačku". _ROOMS_COUNT_RE knew
 # only numbers, so the multi-room note kept asking after the live customer had answered (2026-10-27).
@@ -10140,6 +10346,17 @@ def _refusal_text(latest):
 # Contact only when the customer chose: a request for four details ended every second offer (QA 2026-11-01).
 _NO_CONTACT_YET = " O kontakt nežiadaj, kým si zákazník nevyberie."
 _NO_KW_YET = " Výkon v kW ešte nespomínaj."
+# A discovery reply needs no search unless the customer asked something: the demo's first reply of 2026-12-12 took 24 s,
+# 19 of them a search for "najtichšia klimatizácia… dB" before one question. Narrower than _TECH_QUESTION_RE, where the
+# "čo" of "čo najtichšiu" is a question word.
+_ASKS_SOMETHING_RE = re.compile(r"\?|\b(?:ako\s+\w+|preco|co\s+(?:je|znamena|robi)|aky\s+je\s+rozdiel|v\s+com\s+sa|"
+                                r"vysvetl\w*|povedzte\s+mi|povedz\s+mi)\b", re.IGNORECASE)
+_NO_SEARCH_NOTE = " Zákazník sa na nič nepýta: nič nehľadaj (search_knowledge), iba polož otázku."
+
+
+def _no_search_yet(latest):
+    """The discovery moves' note against a search, when the latest message asks nothing."""
+    return "" if _ASKS_SOMETHING_RE.search(fold_diacritics(latest)) else _NO_SEARCH_NOTE
 
 
 def _last_word(latest):
@@ -10488,6 +10705,13 @@ def _sales_move(latest):
         # Two offers compared, nothing new asked for once the comparison is blanked ("…a máte niečo ešte lacnejšie?" is).
         delegated = bool(_DELEGATE_RE.search(folded_latest))
         recommend = _RECOMMEND_TEXT if delegated else ""
+        # Something cheaper asked for while quiet or filtration matters, or "versus" said: the versus window.
+        versus = (_versus_picks(after_offer=True) if not (missing or new_spec or spec_question)
+                  and _versus_due(latest, after_offer=True) else None)
+        if versus:
+            return Move("nova-ponuka", "Na nič, čo už zákazník povedal, sa znova nepýtaj." + _versus_text(versus, after_offer=True)
+                        + _budget_note() + _NO_CONTACT_YET + _EXACT_AMOUNTS, None,
+                        tuple(_picks_prerun(_versus_flat(versus))), versus)
         if (len(sess.quotes) >= 2 and not missing and not new_spec and _QUOTED_COMPARE_RE.search(folded_latest)
                 and not _NEW_VARIANT_RE.search(_QUOTED_COMPARE_RE.sub(" ", folded_latest))):
             budget = (" Zákazník uviedol rozpočet: či sa doň možnosť zmestí, povedz iba podľa `budget.status` z jej "
@@ -10549,7 +10773,7 @@ def _sales_move(latest):
         unread = any(5 <= _number(n) <= 200 for n in _UNREAD_NUMBER_RE.findall(folded_latest))
         return Move("zisti-priestor", "Zákazník ešte nepovedal, aký priestor chce chladiť. Opýtaj sa na typ priestoru "
                     "a plochu v m² (pri byte či dome aj na to, ktoré izby chce chladiť) — najviac dve otázky, krátko. "
-                    "Nenaceňuj, neodporúčaj modely a nepýtaj sa na značku ani rozpočet." + _NO_KW_YET
+                    "Nenaceňuj, neodporúčaj modely a nepýtaj sa na značku ani rozpočet." + _NO_KW_YET + _no_search_yet(latest)
                     + (" Zákazník napísal čísla, z ktorých server plochu miestností nevyčítal: ak sú to plochy, jednou "
                        "krátkou vetou popros o plochu každej miestnosti v m² s príkladom („spálňa 14 m², obývačka 22 m²“). "
                        "Nepíš, že niečo nesedí, a nežiadaj potvrdenie údajov." if unread else ""), None)
@@ -10562,13 +10786,15 @@ def _sales_move(latest):
             and not _ROOMS_ANSWERED_RE.search(folded) and not _ASKED_ROOMS_RE.search(_recent_assistant_text(n=50))):
         return Move("zisti-izby", "Zákazník má viacizbový byt alebo dom: pred ponukou sa opýtaj, koľko a ktoré izby "
                     "chce chladiť a koľko m² má každá — od toho závisí, či stačí jeden set, alebo treba multi-split či "
-                    "viac setov. Nenaceňuj ešte." + _NO_KW_YET, None)
+                    "viac setov. Nenaceňuj ešte." + _NO_KW_YET + _no_search_yet(latest), None)
     text = _all_user_text()
     # Asked earlier counts: no quote yet, and a customer who answered the room question was next asked about priorities.
     price_question = bool(_PRICE_QUESTION_RE.search(text))
     place_text = _place_text()
     reask = _priorities_unanswered(latest)
-    if reask or not (_offer_due(latest) or price_question or _preferences_known() or _SERVER_ROOM_RE.search(place_text)):
+    # A comparison asked for skips the priorities question: it gets the versus window.
+    if reask or not (_offer_due(latest) or price_question or _preferences_known() or _SERVER_ROOM_RE.search(place_text)
+                     or _VERSUS_ASK_RE.search(folded_latest)):
         options, commercial = _priority_options(place_text)
         wishes = (f"Je to komerčný priestor: opýtaj sa, či má podhľad, a čo je dôležité ({options})" if commercial else
                   f"Pred prvou ponukou sa jednou otázkou opýtaj, čo je pre zákazníka dôležité ({options})")
@@ -10576,7 +10802,7 @@ def _sales_move(latest):
             wishes = ("Zákazník opravil izby alebo plochu, ale na otázku, čo je preň dôležité, neodpovedal: jednou vetou "
                       f"potvrď opravené údaje a túto otázku zopakuj ešte raz, krátko, s tými istými možnosťami ({options})")
         return Move("zisti-priority", f"Plochu poznáš. {wishes}, a podľa toho vyber rad. Nenaceňuj ešte a nepýtaj sa na "
-                    "značku ani rozpočet." + _rooms_limit_note() + _NO_KW_YET, None)
+                    "značku ani rozpočet." + _rooms_limit_note() + _NO_KW_YET + _no_search_yet(latest), None)
     directive = ("Teraz príde prvá ponuka: naceň dve možnosti, každú vlastným `quote`, a uveď ich ceny s DPH; potom sa "
                  "jednou otázkou opýtaj, ktorá mu vyhovuje. Na nič, čo už zákazník povedal, sa znova nepýtaj. "
                  # the A/B of 2026-10-27 asked for name and phone in the first offer
@@ -10598,6 +10824,12 @@ def _sales_move(latest):
                       "povedz, že celý dom alebo byt navrhne projektový manažér pri bezplatnej obhliadke.")
     many_rooms = ((_FLAT_ROOMS_RE.search(folded) and not one_room and not whole_place_only)
                   or (_MANY_ROOMS_RE.search(folded) and not one_room) or len(rooms) >= 2)
+    # Price and quality wished together, or a comparison asked for: the versus window instead of two options.
+    versus = None if (many_rooms or whole_place_only or not _versus_due(latest)) else _versus_picks()
+    if versus:
+        return Move("ponuka", "Teraz príde prvá ponuka v podobe porovnania. Na nič, čo už zákazník povedal, sa znova "
+                    "nepýtaj. O kontakt v tejto odpovedi nežiadaj — až keď si zákazník vyberie." + _versus_text(versus)
+                    + _budget_note() + _EXACT_AMOUNTS, None, tuple(_picks_prerun(_versus_flat(versus))), versus)
     # Code prices what it picked itself, before the first call (see run_user_turn_streaming): the model spent a thinking
     # round fetching those prices, and offer turns were the slowest (12–14 s at the median, A/B of 2026-11-06).
     prerun = []
@@ -10638,7 +10870,9 @@ def _sales_move(latest):
         directive += _feature_sets_text(_offer_min_kw(max(_customer_m2())) if _customer_m2() else 0)
     if _wished(_QUIET_WISH_RE):  # the customer's first wish, and the offer of 2026-11-02 gave no figure
         directive += (" Zákazník chce tichý chod: pri každej možnosti uveď hlučnosť vnútornej jednotky v dB z `lookup_product`"
-                      + (" (pri možnostiach, ktoré nacenil server, je v bloku VÝSLEDKY SERVERA)." if prerun else "."))
+                      + (" (pri možnostiach, ktoré nacenil server, je v bloku VÝSLEDKY SERVERA)." if prerun else ".")
+                      # "Z hľadiska tichosti je tichšia Toshiba SEIYA" was 3 of 4 rewrites on this path (CLI, 2026-12-13)
+                      + " Keď napíšeš, že je niektorá tichšia, uveď v tej istej vete dB oboch." + _SAME_NOISE_NOTE)
     # Two priced options cover the first offer, and so does one of a series the customer named: the first call needs
     # no forced tool then.
     priced = sum(name == "quote" for name, _ in prerun)
@@ -11577,6 +11811,7 @@ _EXPLAIN_CODE_EDITS = {
     "priorities_question_appended": "doplnil otázku, čo je pre zákazníka dôležité",
     "consent_question_appended": "doplnil otázku na súhlas",
     "offer_prices_appended": "doplnil ceny ponuky",
+    "versus_shown": "ukázal porovnanie lacnejšia verzus lepšia",
     "difference_appended": "doplnil rozdiel cien",
     "company_contact_appended": "doplnil kontakt na firmu",
     "safety_notice_added": "doplnil bezpečnostné upozornenie (112)",
@@ -12183,6 +12418,7 @@ def _run_user_turn(user_input):
         new_quotes = sess.quotes[quotes_before:]
         # `odpoved` and `pokracuj` too: d10's SEIYA quote ran, the amount was cut and the reply promised a price (QA 2026-11-02).
         if (is_final and move.name in ("ponuka", "nova-ponuka", "odpoved", "pokracuj") and new_quotes and attempt_text.strip()
+                and not move.versus  # the versus window under the reply shows every price
                 and not _quotes_in_reply(new_quotes, "\n".join(shown_this_turn + [attempt_text]))):
             prices = _offer_prices_text(new_quotes, language)
             paragraphs = attempt_text.rstrip().split("\n\n")
@@ -12346,6 +12582,9 @@ def _run_user_turn(user_input):
                     # second is usually a paraphrase of the first (scenario detska_izba_alergia):
                     # ~9 s of reranking on the demo server for nothing new.
                     over = "response_searches"
+                elif (block.name == "search_knowledge" and move.name in ("zisti-priestor", "zisti-izby", "zisti-priority")
+                      and _no_search_yet(user_input)):
+                    over = "discovery_search"  # the note asked for none; a search costs ~9–19 s on the demo server
                 elif block.name == "quote" and move.name in ("zisti-priestor", "zisti-izby", "zisti-priority"):
                     # A discovery move prices nothing yet (the API A/B of 2026-10-27 made an offer where the
                     # priorities question was due). Only quote is refused: lookups and bookkeeping still run.
@@ -12379,6 +12618,8 @@ def _run_user_turn(user_input):
                         "Teraz sa ešte nenaceňuje — tento quote sa nespustil. Drž sa ĎALŠIEHO KROKU: najprv sa "
                         "zákazníka opýtaj, čo ešte potrebuješ vedieť; ponuka s cenami príde, keď odpovie."
                     ) if over == "discovery_quote" else (
+                        "Teraz nič nehľadaj — zákazník sa na nič nepýta. Polož otázku z ĎALŠIEHO KROKU."
+                    ) if over == "discovery_search" else (
                         "Tento dopyt si v tomto kroku už dostal, výsledok už máš — nevolaj ho znova."
                     ) if over == "repeat_lookup" else (
                         "Táto zostava už bola odmietnutá a zopakovanie nepomôže: zmeň ju podľa chyby vyššie."
@@ -12483,9 +12724,18 @@ def _run_user_turn(user_input):
         sess.gdpr_question_asked = True
         log_event("consent_question_shown", purpose=asked)
 
-    # A price card for every quote of this turn that the reply states, then the consent buttons.
+    # The versus window when the move has one (its sets get no price cards of their own), then a price card for every
+    # other quote of this turn that the reply states, then the consent buttons.
+    in_window = set()
+    versus_card = _versus_card(move.versus, sess.quotes[quotes_before:]) if move.versus and shown_this_turn else None
+    if versus_card:
+        in_window = {frozenset(p[1]) for p in _versus_flat(move.versus)}
+        log_event("versus_shown", criterion=versus_card["criterion"],
+                  cells=sum(1 for row in versus_card["rows"] for c in row["cells"] if c))
+        yield ("versus", versus_card)
     for q in _quotes_in_reply(sess.quotes[quotes_before:], "\n".join(shown_this_turn)):
-        yield ("quote", _quote_card(q, _session_language()))
+        if frozenset(c for line in q["lines"] for c in line["codes"]) not in in_window:
+            yield ("quote", _quote_card(q, _session_language()))
     # The diagrams show_diagram queued this turn, under the reply that explains them.
     if shown_this_turn:
         for key in sess.turn_diagrams:
@@ -12561,6 +12811,10 @@ def _run_cli_repl():
                 print(f"[tool: {data['name']}({inp_brief})]")
             elif event_name == "diagram":
                 print(f"[diagram: {data['title']} → web/static/{data['src'].removeprefix(DIAGRAM_URL_PREFIX)}]")
+            elif event_name == "versus":
+                print(f"[{data['title']}: " + " | ".join(
+                    f"{row['brand']}: " + " / ".join(f"{c['series']} {c['price']}" if c else "—" for c in row["cells"])
+                    for row in data["rows"]) + "]")
             elif event_name == "error":
                 print(f"\n[{data['message']} Skús znova alebo napíš 'bye'.]")
 

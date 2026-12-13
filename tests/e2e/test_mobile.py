@@ -5,11 +5,13 @@ A headless browser has no on-screen keyboard, so the keyboard is played the way 
 The page must follow it (fitViewport in index.html). Chrome on Android resizes the layout too
 (interactive-widget=resizes-content), which the same code handles as an ordinary resize.
 """
+import re
+
 import pytest
 from playwright.sync_api import expect
 
 from conftest import ChatPage
-from test_chat import PHONE, make_offer
+from test_chat import PHONE, make_offer, make_versus
 
 # Replaces window.visualViewport before the page runs; window.__keyboard(height, top) opens or closes the keyboard.
 FAKE_KEYBOARD = """
@@ -97,3 +99,17 @@ def test_a_reload_does_not_replay_the_entrances(chat, model):
     chat.page.reload()
     expect(chat.bot_bubbles).to_have_count(1)
     assert chat.page.evaluate(entrances) == 0, "the rebuilt conversation is simply there"
+
+
+@pytest.mark.browser_context_args(**PHONE)
+def test_the_versus_window_scrolls_sideways_inside_its_card(chat, model):
+    window = make_versus(chat, model)
+    table_box = window.get_by_role("region", name="Porovnávacia tabuľka")
+    sizes = table_box.evaluate("el => [el.scrollWidth, el.clientWidth]")
+    assert sizes[0] > sizes[1], f"the table fits a phone without scrolling: {sizes}"
+    assert chat.page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "the page scrolls sideways"
+    expect(window.get_by_text("Posuňte tabuľku do strany")).to_be_visible()
+    table_box.evaluate("el => el.scrollBy(1000, 0)")
+    expect(window.get_by_text("Posuňte tabuľku do strany")).to_be_hidden()  # scrolled: the hint has done its job
+    expect(window.get_by_role("button", name=re.compile("^Toto chcem: Toshiba HAORI"))).to_be_in_viewport()
+

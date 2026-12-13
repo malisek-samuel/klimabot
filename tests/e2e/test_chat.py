@@ -20,6 +20,30 @@ CONSENT_QUESTION = bot.CONSENT_QUESTIONS["sales"]["sk"]
 PHONE = {"viewport": {"width": 412, "height": 915}, "device_scale_factor": 2.625, "is_mobile": True, "has_touch": True}
 
 
+VERSUS_WISH = "Spálňa 12 m2, potrebujem tichý chod, filtráciu vzduchu a nízku cenu."
+
+
+def _versus_cheaper_price():
+    """The price of the cheaper set of the first row, as quote() gives it, read in a throwaway session."""
+    current = bot.S()
+    bot.use_session(bot.Session())
+    try:
+        bot.S().user_inputs[:] = [VERSUS_WISH]
+        return tg.priced(bot._versus_picks()["rows"][0][1][1])
+    finally:
+        bot.use_session(current)
+
+
+def make_versus(chat, model):
+    """Price and quality wished together: code picks and prices four sets, the window shows them."""
+    model.replies(f"Ak je pre vás hlavná cena, odporúčam Samsung AR35 WIFI za {_versus_cheaper_price()} s DPH. "
+                  "Ktorá možnosť vám vyhovuje?")
+    chat.send(VERSUS_WISH)
+    window = chat.log.get_by_role("region", name="Lacnejšia verzus lepšia")
+    expect(window).to_be_visible()
+    return window
+
+
 def make_offer(chat, model):
     """The first suggestion on the welcome card: code prices two sets, the model writes the offer."""
     model.replies(OFFER)
@@ -61,6 +85,23 @@ def test_a_suggestion_gets_an_offer_with_price_cards(chat, model):
     expect(samsung.locator(".grand")).to_contain_text(SAMSUNG_PRICE)
     expect(toshiba.locator(".grand")).to_contain_text(TOSHIBA_PRICE)
     expect(samsung).to_contain_text("Montáž: cenu určí projektový manažér")  # never an installation price
+
+
+def test_a_versus_window_compares_the_cheaper_and_the_better_set(chat, model):
+    window = make_versus(chat, model)
+    table = window.get_by_role("table")
+    expect(table.get_by_role("columnheader")).to_have_text(["Značka", "Lacnejšia", "Tichšia, s lepšou filtráciou"])
+    expect(table.get_by_role("rowheader")).to_have_text(["Samsung", "Toshiba"])
+    expect(window.get_by_role("button", name=re.compile("^Toto chcem: "))).to_have_count(4)
+    expect(chat.price_cards).to_have_count(0)  # the window replaces the price cards of its sets
+    expect(window.get_by_text("Posuňte tabuľku do strany")).to_be_hidden()  # it fits a desktop
+    expect(window.locator(".vs-best").first).to_be_visible()  # the best values in bold, named for screen readers
+    expect(window.locator(".vs-best .sr-only").first).to_have_text(" (najlepšie)")
+    model.replies("Výborne. Napíšte mi prosím meno a telefónne číslo.")
+    window.get_by_role("button", name=re.compile("^Toto chcem: Samsung AR35")).click()
+    chat.wait_for_reply()
+    expect(chat.user_bubbles.last).to_contain_text("Chcem túto ponuku: 1× Samsung AR35 WIFI")
+    expect(chat.bot_bubbles.last).to_contain_text(CONSENT_QUESTION)  # read as a choice: the consent question follows
 
 
 def test_the_customer_view_hides_the_debugging(chat, model):
